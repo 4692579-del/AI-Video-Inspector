@@ -136,7 +136,8 @@ def strategy(req):
 
 
 def parts_for(cache, videos, cfg, model, ctrl):
-    parts = []
+    # Responses json_object checks input messages separately from instructions.
+    parts = [text_part('请按空间一致性规则逐视频、逐卡判定，仅返回符合指定结构的 JSON 对象。')]
     aliases = {}
     count = 0
     for video in videos:

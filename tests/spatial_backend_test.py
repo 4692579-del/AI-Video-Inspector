@@ -63,7 +63,15 @@ class Spatial(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def transport(self, model, body, timeout, ctrl, meta):
-        self.calls.append(json.loads(body))
+        payload = json.loads(body)
+        self.calls.append(payload)
+        # Responses validates the user message itself, excluding instructions and image URLs.
+        if payload.get('text', {}).get('format', {}).get('type') == 'json_object':
+            self.assertTrue(any(
+                'json' in part['text'].lower()
+                for msg in payload['input'] if msg['role'] == 'user'
+                for part in msg['content'] if part['type'] == 'input_text'
+            ), 'Responses json_object requires JSON in input messages')
         self.assertEqual(timeout, 48)
         result = response(self.vs)
         i = 0
@@ -77,6 +85,14 @@ class Spatial(unittest.TestCase):
 
     def generate(self):
         return spatial.generate(self.root, self.req, Control(), self.transport)
+
+    def test_responses_json_input(self):
+        problem(self.vs[1])
+        self.generate()
+        payload, = self.calls
+        self.assertEqual(payload['text']['format']['type'], 'json_object')
+        self.assertEqual(payload['instructions'], spatial.PREFIX)
+        self.assertIn('json', payload['input'][0]['content'][0]['text'].lower())
 
     def test_bound_frames(self):
         for v, rate, color, offset in zip(self.vs, [24, 30], ['red', 'blue'], [0, 1]):
