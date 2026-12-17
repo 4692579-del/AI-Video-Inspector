@@ -1,0 +1,136 @@
+{
+  "activeModel": "gpt-6.2-sol",
+  "timeout": 90,
+  "maxRetries": 1,
+  "imageEdge": 768,
+  "maxImages": 24,
+  "maxMiB": 20,
+  "models": {
+    "gpt-6.3-astra": {
+      "provider": "APINebula",
+      "label": "GPT-6.3 Astra（旗舰推理）",
+      "id": "gpt-6.3-astra",
+      "key": "APINEBULA_API_KEY",
+      "url": "https://apinebula.cc/v1",
+      "apiFormat": "responses",
+      "cacheMode": "prefix",
+      "jsonMode": "json_object",
+      "options": {
+        "max_tokens": 1200
+      },
+      "yuanPerMillion": [
+        2.496,
+        12.48
+      ],
+      "cacheRead": 0.1248,
+      "imageDetail": "high",
+      "imageEdge": 1024,
+      "thinkingLevel": "medium"
+    },
+    "gpt-6.2-sol": {
+      "provider": "APINebula",
+      "label": "GPT-6.2 Sol（视觉推理）",
+      "id": "gpt-6.2-sol",
+      "key": "APINEBULA_API_KEY",
+      "url": "https://apinebula.cc/v1",
+      "apiFormat": "responses",
+      "cacheMode": "prefix",
+      "jsonMode": "json_object",
+      "options": {
+        "max_tokens": 1200
+      },
+      "yuanPerMillion": [
+        0.78,
+        3.9
+      ],
+      "cacheRead": 0.039,
+      "imageDetail": "high",
+      "imageEdge": 1024,
+      "thinkingLevel": "medium"
+    },
+    "gemini-4-neon": {
+      "provider": "V-API",
+      "label": "Gemini 4 Neon（旗舰多模态）",
+      "id": "gemini-4-neon",
+      "key": "VAPI_API_KEY",
+      "url": "https://api.gpt.ge/v1",
+      "apiFormat": "gemini_native",
+      "rulePlacement": "user",
+      "cacheMode": "prefix",
+      "jsonMode": "json_object",
+      "options": {
+        "max_tokens": 1200
+      },
+      "yuanPerMillion": [
+        3.0,
+        15.0
+      ],
+      "cacheRead": 0.15,
+      "imageEdge": 768,
+      "thinkingLevel": "low"
+    },
+    "gemini-4-hydrogen": {
+      "provider": "V-API",
+      "label": "Gemini 4 Hydrogen（多模态推理）",
+      "id": "gemini-4-hydrogen",
+      "key": "VAPI_API_KEY",
+      "url": "https://api.gpt.ge/v1",
+      "apiFormat": "gemini_native",
+      "rulePlacement": "user",
+      "cacheMode": "prefix",
+      "jsonMode": "json_object",
+      "options": {
+        "max_tokens": 1200
+      },
+      "yuanPerMillion": [
+        1.5,
+        7.5
+      ],
+      "cacheRead": 0.075,
+      "imageEdge": 768,
+      "thinkingLevel": "medium"
+    },
+    "claude-opus-5-5": {
+      "provider": "APINebula",
+      "label": "Claude Opus 5.5（超级旗舰推理）",
+      "id": "claude-opus-5-5",
+      "key": "APINEBULA_CLAUDE_API_KEY",
+      "url": "https://apinebula.cc/v1",
+      "apiFormat": "anthropic_messages",
+      "cacheMode": "ephemeral",
+      "jsonMode": "none",
+      "options": {
+        "max_tokens": 1200
+      },
+      "yuanPerMillion": [
+        6.0,
+        30.0
+      ],
+      "cacheRead": 0.3,
+      "cacheWrite": 7.5,
+      "imageEdge": 768,
+      "thinkingLevel": "low"
+    },
+    "claude-sonnet-5-5": {
+      "provider": "APINebula",
+      "label": "Claude Sonnet 5.5（高速旗舰推理）",
+      "id": "claude-sonnet-5-5",
+      "key": "APINEBULA_CLAUDE_API_KEY",
+      "url": "https://apinebula.cc/v1",
+      "apiFormat": "anthropic_messages",
+      "cacheMode": "ephemeral",
+      "jsonMode": "none",
+      "options": {
+        "max_tokens": 1200
+      },
+      "yuanPerMillion": [
+        3.0,
+        15.0
+      ],
+      "cacheRead": 0.3,
+      "cacheWrite": 3.75,
+      "imageEdge": 768,
+      "thinkingLevel": "low"
+    }
+  }
+}

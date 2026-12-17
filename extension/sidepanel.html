@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 辅助人工标注工作台</title>
+  <link rel="stylesheet" href="sidepanel.css">
+  <script src="sidepanel.js" defer></script>
+</head>
+<body>
+  <!-- 主工作台视图 -->
+  <div id="workbenchView" class="view">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="topbar-status">
+          <span class="progress-ring-label">本题解析进度</span>
+          <div id="videoProgressRing" class="progress-ring" data-tone="idle" title="等待视频解析">
+            <svg class="progress-ring-svg" viewBox="0 0 40 40" aria-hidden="true">
+              <circle class="progress-ring-track" cx="20" cy="20" r="17"></circle>
+              <circle id="videoProgressArc" class="progress-ring-arc" cx="20" cy="20" r="17"></circle>
+            </svg>
+            <span id="videoProgressText" class="progress-ring-text">0%</span>
+          </div>
+          <button
+            id="upPromptMenuBtn"
+            class="topbar-caret-btn"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-label="查看本题 User Prompt"
+            title="查看本题 User Prompt"
+          >
+            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.25 6.25L8 10L11.75 6.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="topbar-actions">
+          <button
+            id="packageMenuBtn"
+            class="ghost-btn"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded="false"
+            title="查看并快捷复制当前分包信息"
+          >
+            <span>分包信息</span>
+            <span id="packageMissingDot" class="missing-dot" hidden aria-hidden="true"></span>
+          </button>
+          <button
+            id="clearQuestionBtn"
+            class="ghost-btn danger-hover"
+            type="button"
+            title="仅清空当前题目的问题卡片与修改，不影响其他题目"
+          >清空本题</button>
+          <button
+            id="openSettingsBtn"
+            class="icon-btn"
+            type="button"
+            aria-label="模型配置、规则库与费用统计"
+            title="模型配置、规则库与费用统计"
+          >
+            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5H6.5M9.5 4.5H13.5M2.5 11.5H8.5M11.5 11.5H13.5M8 4.5A1.5 1.5 0 1 1 8 4.501M10 11.5A1.5 1.5 0 1 1 10 11.501" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <circle cx="8" cy="4.5" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="10" cy="11.5" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 本题 User Prompt 下拉菜单面板 -->
+      <div id="upPromptPopover" class="topbar-popover" hidden role="dialog" aria-label="本题 User Prompt">
+        <div class="topbar-popover-head">
+          <span class="topbar-popover-title">本题 User Prompt</span>
+          <div class="field-head-right">
+            <button id="translateUpPromptBtn" class="popover-copy-btn" type="button" hidden>一键翻译</button>
+          </div>
+        </div>
+        <div id="upPromptTranslateError" class="inline-error" hidden role="alert"></div>
+        <div id="upPromptPopoverBody" class="up-prompt-body">当前页面未获取到 User Prompt</div>
+      </div>
+
+      <!-- 分包信息快捷菜单面板 -->
+      <div id="packageMenuPopover" class="topbar-popover" hidden role="dialog" aria-label="分包信息">
+        <div class="topbar-popover-head">
+          <span class="topbar-popover-title">分包信息</span>
+          <span class="section-hint">可编辑 · 单项纯值复制</span>
+        </div>
+        <div id="packagePopoverList" class="output-fields package-popover-list">
+          <!-- 字段 2: 队列名称 -->
+          <div class="field-row" data-field="queueName">
+            <label for="out-queueName" class="field-label"><span class="field-idx">2</span>队列名称</label>
+            <div class="field-input-wrap">
+              <input id="out-queueName" class="field-input" type="text" placeholder="未获取">
+              <span id="badge-queueName" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="queueName">复制</button>
+          </div>
+
+          <!-- 字段 3: 任务 ID -->
+          <div class="field-row" data-field="taskId">
+            <label for="out-taskId" class="field-label"><span class="field-idx">3</span>任务 ID</label>
+            <div class="field-input-wrap">
+              <input id="out-taskId" class="field-input mono" type="text" placeholder="未获取">
+              <span id="badge-taskId" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="taskId">复制</button>
+          </div>
+
+          <!-- 字段 4: Batch ID -->
+          <div class="field-row" data-field="batchId">
+            <label for="out-batchId" class="field-label"><span class="field-idx">4</span>Batch ID</label>
+            <div class="field-input-wrap">
+              <input id="out-batchId" class="field-input mono" type="text" placeholder="未获取">
+              <span id="badge-batchId" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="batchId">复制</button>
+          </div>
+
+          <!-- 字段 5: 本题链接 -->
+          <div class="field-row" data-field="questionUrl">
+            <label for="out-questionUrl" class="field-label"><span class="field-idx">5</span>本题链接</label>
+            <div class="field-input-wrap">
+              <input id="out-questionUrl" class="field-input mono" type="text" placeholder="未获取">
+              <span id="badge-questionUrl" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="questionUrl">复制</button>
+          </div>
+
+          <!-- 字段 6: 总题数 -->
+          <div class="field-row" data-field="totalQuestions">
+            <label for="out-totalQuestions" class="field-label"><span class="field-idx">6</span>总题数</label>
+            <div class="field-input-wrap">
+              <input id="out-totalQuestions" class="field-input mono" type="text" inputmode="numeric" placeholder="未获取">
+              <span id="badge-totalQuestions" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="totalQuestions">复制</button>
+          </div>
+
+          <!-- 字段 7: 总题数 × 20% -->
+          <div class="field-row" data-field="twentyPercent">
+            <label for="out-twentyPercent" class="field-label"><span class="field-idx">7</span>总题数×20%</label>
+            <div class="field-input-wrap">
+              <input id="out-twentyPercent" class="field-input mono" type="text" placeholder="未获取">
+              <span id="badge-twentyPercent" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="twentyPercent">复制</button>
+          </div>
+
+          <!-- 字段 8: 页面显示的质检人 -->
+          <div class="field-row" data-field="inspector">
+            <label for="out-inspector" class="field-label"><span class="field-idx">8</span>质检人</label>
+            <div class="field-input-wrap">
+              <input id="out-inspector" class="field-input" type="text" placeholder="未获取">
+              <span id="badge-inspector" class="missing-inline" hidden>未获取</span>
+            </div>
+            <button class="copy-btn" type="button" data-copy="inspector">复制</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="workbenchMain" class="workbench-main">
+      <!-- 1. 问题输入区 -->
+      <section id="inputZone" class="panel-section zone-section" aria-label="问题输入区">
+        <div class="section-bar">
+          <div class="section-title-wrap section-title-with-sup">
+            <h2 class="section-title">问题输入</h2>
+            <span id="cardCountBadge" class="title-count-sup" hidden></span>
+          </div>
+          <button id="addCardBtn" class="add-card-inline-btn" type="button">
+            <svg class="ui-icon ui-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 3.25V12.75M3.25 8H12.75" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span>新增问题</span>
+          </button>
+        </div>
+
+        <div id="cardsContainer" class="cards-list"></div>
+
+        <!-- 生成标注结果操作栏 -->
+        <div class="generate-box" aria-label="生成标注结果操作区域">
+          <label id="consentBar" class="consent-bar" hidden>
+            <input id="consentCheckbox" type="checkbox">
+            <span>确认公司允许将所选视频佐证帧及规则文档用于外部 API 处理（队列、ID、链接与完整视频均保留在本地）</span>
+          </label>
+          <div class="generate-row">
+            <div class="model-quick-wrap">
+              <button
+                id="modelQuickBtn"
+                class="model-pill"
+                type="button"
+                aria-haspopup="true"
+                aria-expanded="false"
+                title="切换模型与思考程度"
+              >
+                <img id="activeModelIcon" class="model-brand-icon" src="assets/models/openai.png" alt="" aria-hidden="true" hidden>
+                <span id="activeModelName" class="model-pill-name">读取模型中…</span>
+                <span id="activeThinkingTag" class="model-thinking-tag" hidden></span>
+                <svg class="ui-icon ui-icon-xs model-caret" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <div id="modelQuickPopover" class="model-popover" hidden role="dialog" aria-label="切换模型与思考程度">
+                <div class="model-popover-field">
+                  <label for="quickModelSelect">调用模型</label>
+                  <select id="quickModelSelect" class="sr-only" tabindex="-1"></select>
+                  <div id="quickModelList" class="model-option-list" role="listbox" aria-label="调用模型列表"></div>
+                </div>
+                <div class="model-popover-field">
+                  <label for="quickThinkingSelect">思考程度</label>
+                  <select id="quickThinkingSelect"></select>
+                  <div id="quickThinkingSliderMount" hidden></div>
+                </div>
+                <div class="model-popover-foot">
+                  <span id="quickModelStatus" class="section-hint">切换后自动保存</span>
+                  <button id="quickOpenSettingsBtn" class="link-btn" type="button">模型设置</button>
+                </div>
+              </div>
+            </div>
+            <button id="generateBtn" class="primary-btn" type="button">
+              <svg class="ui-icon ui-icon-sm btn-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 2L9.45 6.55L14 8L9.45 9.45L8 14L6.55 9.45L2 8L6.55 6.55L8 2Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+              </svg>
+              <span id="generateBtnLabel">生成标注结果</span>
+            </button>
+          </div>
+          <div id="runFeedback" class="run-feedback" hidden role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- 2. 检测区（问题规则检测 + 音频基础检测 + 提示词冲突检测） -->
+      <section id="detectionZone" class="panel-section zone-section" aria-label="检测区">
+        <div class="section-bar">
+          <div class="section-title-wrap">
+            <h2 class="section-title">检测结果</h2>
+          </div>
+        </div>
+        <div class="detection-list">
+          <div id="cardVerdictsContainer" class="verdicts-list"></div>
+
+          <!-- 独立板块: 音频基础检测 -->
+          <div id="audioInspectionSection" class="detect-card audio-section" data-status="idle">
+            <div class="detect-card-head">
+              <label class="audio-toggle-wrap" for="audioCheckToggle" title="开启或关闭生成标注时的音频基础检测">
+                <span class="detect-card-title">音频基础检测</span>
+                <input id="audioCheckToggle" class="audio-toggle-input" type="checkbox" checked>
+                <span class="audio-toggle-track" aria-hidden="true"></span>
+              </label>
+              <div class="field-head-right">
+                <span id="audioStatusTag" class="detect-status-tag" data-tone="idle">待检测</span>
+              </div>
+            </div>
+            <div id="audioInspectionBody" class="detect-card-body" role="status" aria-live="polite">点击「生成标注结果」后自动执行独立音频基础质量检测</div>
+          </div>
+
+          <!-- 独立板块: UP冲突检测（仅提示，不进入标准化输出） -->
+          <div id="upConflictSection" class="detect-card up-conflict-section" data-status="idle">
+            <div class="detect-card-head">
+              <label class="audio-toggle-wrap" for="upConflictToggle" title="开启或关闭生成标注时的UP冲突检测">
+                <span class="detect-card-title">UP冲突检测</span>
+                <input id="upConflictToggle" class="audio-toggle-input" type="checkbox" checked>
+                <span class="audio-toggle-track" aria-hidden="true"></span>
+              </label>
+              <div class="field-head-right">
+                <span id="upConflictStatusTag" class="detect-status-tag" data-tone="idle">待检测</span>
+              </div>
+            </div>
+            <div id="upConflictBody" class="detect-card-body" role="status" aria-live="polite">点击「生成标注结果」后顺带检测UP是否存在前后自相冲突</div>
+          </div>
+
+          <!-- 独立板块: 视频画面质量检测（纯本地CV算法，零AI费用，仅作人工复核参考） -->
+          <div id="videoQualitySection" class="detect-card video-quality-section" data-status="idle">
+            <div class="detect-card-head">
+              <label class="audio-toggle-wrap" for="videoQualityToggle" title="开启或关闭生成标注时的本地视频画面质量检测">
+                <span class="detect-card-title">视频画面质量检测</span>
+                <input id="videoQualityToggle" class="audio-toggle-input" type="checkbox" checked>
+                <span class="audio-toggle-track" aria-hidden="true"></span>
+              </label>
+              <div class="field-head-right">
+                <span id="videoQualityStatusTag" class="detect-status-tag" data-tone="idle">待检测</span>
+                <button
+                  id="videoQualityFoldBtn"
+                  class="vq-fold-btn"
+                  type="button"
+                  hidden
+                  aria-expanded="true"
+                  aria-controls="videoQualityList"
+                  title="收起或展开异常详情"
+                >
+                  <span id="videoQualityFoldText">收起</span>
+                  <svg class="ui-icon ui-icon-xs vq-fold-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4.25 6.25L8 10L11.75 6.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="videoQualityProgress" class="vq-progress" hidden>
+              <div class="vq-progress-track"><div id="videoQualityProgressFill" class="vq-progress-fill"></div></div>
+              <span id="videoQualityProgressText" class="vq-progress-text">0%</span>
+            </div>
+            <div id="videoQualityBody" class="detect-card-body" role="status" aria-live="polite">点击「生成标注结果」后自动执行本地视频画面质量检测</div>
+            <div id="videoQualityList" class="vq-list" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 标准化输出区 -->
+      <section id="outputZone" class="panel-section zone-section" aria-label="标准化输出区">
+        <div class="section-bar">
+          <div class="section-title-wrap">
+            <h2 class="section-title">标准化输出</h2>
+          </div>
+          <div class="field-head-right">
+            <button id="syncAnnotationBtn" class="link-btn" type="button" hidden title="放弃手动改动，重新按上方卡片结果组装">同步卡片结果</button>
+          </div>
+        </div>
+
+        <div class="output-fields">
+          <div class="field-card field-primary" data-field="annotationResult">
+            <label for="out-annotationResult" class="sr-only">问题标注结果</label>
+            <textarea id="out-annotationResult" class="field-textarea" rows="3" placeholder="生成后在此显示标准化问题标注，支持直接编辑与一键复制"></textarea>
+            <button class="copy-btn copy-btn-primary copy-btn-block" type="button" data-copy="annotationResult">复制</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 独立设置页面 -->
+  <div id="settingsView" class="view" hidden>
+    <header class="topbar settings-topbar">
+      <div class="topbar-row">
+        <button id="backToWorkbenchBtn" class="ghost-btn back-btn" type="button">
+          <svg class="ui-icon ui-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>返回工作台</span>
+        </button>
+        <strong class="settings-heading">工作台设置</strong>
+        <span id="appVersion" class="version-tag"></span>
+      </div>
+    </header>
+    <div class="settings-tabs-bar">
+      <nav class="settings-tabs" role="tablist" aria-label="设置分组">
+        <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="models">模型配置</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="rules">标注规则库</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="costs">费用统计</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="prefs">授权与帧</button>
+      </nav>
+    </div>
+    <main id="settingsContent" class="workbench-main settings-main"></main>
+  </div>
+
+  <!-- 佐证帧大图查看弹窗 -->
+  <div id="lightboxModal" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="佐证帧大图预览">
+    <div class="lightbox-dialog">
+      <div class="lightbox-head">
+        <span id="lightboxTitle" class="lightbox-title">帧预览</span>
+        <div class="lightbox-controls">
+          <button id="lightboxPrev" class="lightbox-btn" type="button" aria-label="上一帧">
+            <svg class="ui-icon ui-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>上一帧</span>
+          </button>
+          <button id="lightboxNext" class="lightbox-btn" type="button" aria-label="下一帧">
+            <span>下一帧</span>
+            <svg class="ui-icon ui-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6.25 3.75L10.5 8L6.25 12.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="lightboxClose" class="lightbox-icon-btn" type="button" aria-label="关闭预览" title="关闭 (Esc)">
+            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.25 4.25L11.75 11.75M11.75 4.25L4.25 11.75" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="佐证帧原图预览">
+      </div>
+    </div>
+  </div>
+</body>
+</html>

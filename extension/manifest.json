@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "AI 辅助人工标注工作台",
+  "version": "1.0.0",
+  "description": "R2V 视频人工标注辅助工作台：常驻侧边栏、指定佐证帧提取、真实时间戳换算、单模型规则匹配与独立字段复制。",
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "unlimitedStorage",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "打开 AI 辅助人工标注工作台"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

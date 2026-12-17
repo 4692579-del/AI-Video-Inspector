@@ -1,0 +1,8 @@
+.tools/
+node_modules/
+extension/dist/
+*.log
+.env*
+!.env.example
+.avi-cache/
+__pycache__/
