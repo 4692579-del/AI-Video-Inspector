@@ -5,9 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI 辅助人工标注工作台</title>
   <link rel="stylesheet" href="sidepanel.css">
+  <link rel="stylesheet" href="spatial.css">
   <script src="sidepanel.js" defer></script>
 </head>
 <body>
+  <nav id="projects" aria-label="标注项目">
+    <button id="qualityProject" aria-pressed="true">
+      <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 9l5 3-5 3z"/></svg>
+      <strong>视频质量标注</strong><small>R2V RFT V4</small>
+    </button>
+    <button id="spatialProject" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M12 2 2.8 7v10L12 22l9.2-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+      <strong>空间一致性标注</strong><small>PE-RM</small>
+    </button>
+  </nav>
+  <div id="spatialView" class="view" hidden>
+    <div id="peToolbar"></div>
+    <main id="peMain"></main>
+    <footer id="peFooter"></footer>
+    <dialog id="pePreview"></dialog>
+  </div>
   <!-- 主工作台视图 -->
   <div id="workbenchView" class="view">
     <header class="topbar">

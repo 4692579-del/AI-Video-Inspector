@@ -56,7 +56,9 @@ def parse_fps(fps_str):
 def decode(path, index, expected):
     started = time.perf_counter()
     options = ['-protocol_whitelist', 'file', '-f', 'mov', '-i', str(path)]
-    if path.stat().st_size != expected or path.open('rb').read(8)[4:] != b'ftyp':
+    with path.open('rb') as source:
+        header = source.read(8)
+    if path.stat().st_size != expected or header[4:] != b'ftyp':
         raise ValueError('文件长度或 MP4 文件头无效')
     check = run(
         'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames',

@@ -16,6 +16,7 @@ from costs import summarize_ledger
 from decode import ROOT, decode, digest
 from extract import extract_requested_frames, get_full_frame_preview, load_frame_table
 from providers import Control, Stopped, load_raw_config, public_config_view, save_config
+from spatial import dispatch_spatial
 from rulebook import build as rebuild_rulebook, load_rulebook
 from translate import translate_up_prompt
 from video_quality import InspectionCancelled, inspect_video_quality
@@ -184,6 +185,9 @@ class VideoIndexJob:
 
 
 def dispatch(action: str, headers, data: bytes):
+    if action.startswith('/spatial/'):
+        return dispatch_spatial(CACHE, action, json.loads(data or b'{}'))
+
     if action == '/ping':
         return {'ok': True, 'service': 'avi-workbench'}
 

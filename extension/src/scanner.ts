@@ -1,4 +1,5 @@
 import { deriveQuestionKey, extractPageContext } from './context'
+import { spatialLabel } from './spatial/discovery'
 import type { PageSnapshot, PageVideo, VideoRole } from './protocol'
 
 const TITLE_SELECTOR = 'h1,h2,h3,h4,h5,h6,legend,figcaption,label,[role="heading"],.title,.label,.video-title,.video-label'
@@ -137,7 +138,7 @@ function finiteSeconds(n: number): number | null {
 }
 
 export function scanDocument(doc: Document): Omit<PageSnapshot, 'status'> {
-  const videos: PageVideo[] = []
+  const videos: (PageVideo & { spatialLabel: string })[] = []
 
   function visit(root: Document | ShadowRoot) {
     for (const el of root.querySelectorAll('*')) {
@@ -148,6 +149,7 @@ export function scanDocument(doc: Document): Omit<PageSnapshot, 'status'> {
         const toolbar = readPlayerToolbar(v)
         videos.push({
           index: videos.length,
+          spatialLabel: spatialLabel(v),
           label: label === role && videos.length > 0 ? `${label} #${videos.length + 1}` : label,
           role,
           ...srcInfo,

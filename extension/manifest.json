@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AI 辅助人工标注工作台",
-  "version": "1.0.0",
-  "description": "R2V 视频人工标注辅助工作台：常驻侧边栏、指定佐证帧提取、真实时间戳换算、单模型规则匹配与独立字段复制。",
+  "version": "1.1.0",
+  "description": "R2V RFT V4 视频质量与 PE-RM 空间一致性辅助工作台，支持多视频人工问题记录、离散佐证帧与规则判定。",
   "host_permissions": [
     "https://*/*",
     "http://*/*"

@@ -39,6 +39,7 @@ import {
   type VideoQualityInspectionResult,
 } from './protocol'
 import { initSettingsController, type RuleCategory } from './settings'
+import { installProjects } from './spatial/workbench'
 import { createModelIconEl, getModelIconPath } from './modelIcons'
 import {
   createGptThinkingSlider,
@@ -1927,6 +1928,7 @@ async function startOrStopGeneration() {
 
 // Page Snapshot & Question Switching
 async function applySnapshot(snap: PageSnapshot) {
+  if (projects.spatial) return
   currentSnapshot = snap
   if (snap.status !== 'READY' || !snap.questionKey) {
     updateTopbarInPlace()
@@ -1939,12 +1941,18 @@ async function applySnapshot(snap: PageSnapshot) {
 
   if (nextKey !== activeQuestionKey) {
     activeQuestionKey = nextKey
-    clearEpoch += 1
+    const epoch = ++clearEpoch
+    clearConfirmArmed = false
+    clearQuestionBtn.classList.remove('confirming')
+    clearQuestionBtn.textContent = '清空本题'
+    lightboxClose.click()
     videoQualityCollapsed = false
     videoSyncError = ''
     videoSyncStage = ''
     videoSyncPercent = 0
-    activeDraft = await loadDraft(nextKey, chooseDefaultVideoIndex(videos))
+    const nextDraft = await loadDraft(nextKey, chooseDefaultVideoIndex(videos))
+    if (activeQuestionKey !== nextKey || epoch !== clearEpoch) return
+    activeDraft = nextDraft
     if (activeDraft.selectedVideoIndex >= videos.length) {
       activeDraft.selectedVideoIndex = chooseDefaultVideoIndex(videos)
     }
@@ -1958,7 +1966,7 @@ async function applySnapshot(snap: PageSnapshot) {
       showRunFeedback('')
     }
     const selVideo = getSelectedPageVideo()
-    if (selVideo?.src) {
+    if (selVideo?.src && !projects.spatial) {
       void ensureVideoSynced().catch(() => {})
     }
     return
@@ -1973,7 +1981,11 @@ async function applySnapshot(snap: PageSnapshot) {
   }
 }
 
+const projects = installProjects(() => void refreshPageSnapshot(), writeClipboardText)
+let scanSequence = 0
 async function refreshPageSnapshot() {
+  if (projects.spatial) return projects.refresh()
+  const seq = ++scanSequence
   try {
     let winId: number | undefined
     try {
@@ -1983,7 +1995,7 @@ async function refreshPageSnapshot() {
       winId = undefined
     }
     const snap: PageSnapshot = await chrome.runtime.sendMessage({ type: MSG_SCAN_PAGE, windowId: winId })
-    if (snap) await applySnapshot(snap)
+    if (snap && seq === scanSequence && !projects.spatial) await applySnapshot(snap)
   } catch {
     // Ignore transient worker wake delay
   }
@@ -2112,9 +2124,11 @@ clearQuestionBtn.onclick = async () => {
     inflightVqJob = null
   }
 
-  clearEpoch += 1
+  const epoch = ++clearEpoch
   const defVid = chooseDefaultVideoIndex(currentSnapshot.videos || [])
-  activeDraft = await clearSingleQuestionDraft(activeQuestionKey, defVid)
+  const cleared = await clearSingleQuestionDraft(activeQuestionKey, defVid)
+  if (clearEpoch !== epoch) return
+  activeDraft = cleared
   renderCards()
   updateOutputFieldsUI(false)
   showRunFeedback('已清空当前题目内容（其他题目的草稿不受影响）', 'neutral')
@@ -2486,7 +2500,12 @@ backToWorkbenchBtn.onclick = () => {
 // Runtime Message Listeners for Real-Time Page Sync
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id) return
+  if (projects.spatial) {
+    if (message?.type === MSG_PAGE_UPDATED || message?.type === MSG_TAB_CHANGED) void projects.refresh()
+    return
+  }
   if (message?.type === MSG_PAGE_UPDATED && message.snapshot) {
+    ++scanSequence
     void applySnapshot(message.snapshot)
   } else if (message?.type === MSG_TAB_CHANGED) {
     void refreshPageSnapshot()
@@ -2495,6 +2514,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 // Boot Sequence
 async function bootstrap() {
+  await projects.ready
   apiConsent = await loadApiConsent()
   audioCheckEnabled = await loadAudioCheckEnabled()
   upConflictCheckEnabled = await loadUpConflictCheckEnabled()
@@ -2525,7 +2545,7 @@ async function bootstrap() {
 
   // Lightweight background heartbeat while side panel stays open
   window.setInterval(() => {
-    if (!document.hidden && !workbenchView.hidden) {
+    if (!document.hidden && (!workbenchView.hidden || projects.spatial)) {
       void refreshPageSnapshot()
     }
   }, 1600)

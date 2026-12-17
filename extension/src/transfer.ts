@@ -105,9 +105,10 @@ export function syncVideoToBackend(
   src: string,
   role: VideoRole,
   onStage?: (text: string, percent?: number) => void,
+  binding = '',
 ): Promise<SyncedVideoMeta> {
   const bRole = toBackendRole(role)
-  const dedupKey = `${bRole}:${src}`
+  const dedupKey = JSON.stringify([bRole, src, binding])
   const existing = inflightVideos.get(dedupKey)
   if (existing) return existing
 
@@ -132,7 +133,9 @@ export function syncVideoToBackend(
     const identitySeed = first.tag && !first.tag.startsWith('W/')
       ? [parsed.origin, parsed.pathname, first.tag, first.size]
       : [parsed.origin, parsed.pathname, first.size, await sha256Hex(first.data.slice(0, Math.min(1024, first.data.byteLength)))]
-    const key = await sha256Hex(new TextEncoder().encode(JSON.stringify(identitySeed)).buffer)
+    // Spatial sources can differ solely by query, even with identical MP4 headers.
+    const seed = binding ? ['spatial', binding, ...identitySeed] : identitySeed
+    const key = await sha256Hex(new TextEncoder().encode(JSON.stringify(seed)).buffer)
 
     let state = await backendPost<any>('/begin', { key, size: first.size, role: bRole })
     const jobId = state.id
@@ -227,7 +230,7 @@ export function extractFramesApi(
   frameOffset: number,
 ) {
   return backendPost<{
-    video: { totalFrames: number; fps: string; fpsNumeric: number | null; duration: number; frameOffset: number }
+    video: { key: string; totalFrames: number; fps: string; fpsNumeric: number | null; duration: number; frameOffset: number }
     frames: { frame: number; decodedFrame: number; pts: number; seconds: number; thumb: string }[]
     invalid: { frame: number; reason: string }[]
   }>('/frames/extract', { role, key, frames, frameOffset }, {}, undefined, 45000)

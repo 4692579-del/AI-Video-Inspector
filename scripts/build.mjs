@@ -12,7 +12,7 @@ await build({
   outdir,
   logLevel: 'info',
 })
-for (const file of ['manifest.json', 'sidepanel.css', 'sidepanel.html']) {
+for (const file of ['manifest.json', 'sidepanel.css', 'spatial.css', 'sidepanel.html']) {
   await copyFile('extension/' + file, outdir + '/' + file)
 }
 await cp('extension/assets', outdir + '/assets', { recursive: true })
