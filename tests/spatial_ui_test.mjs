@@ -145,18 +145,21 @@ function harness(book) {
         first.id = id+'.1'
         first.observation = 'A 的杯子跳位'
         decisions.videos[0].items.push({...first,id:id+'.2',observation:'右腿穿墙',description:'右腿穿过墙面',
-          analysis:'墙体与右腿重叠',reason:'右腿与墙体穿插',ruleId:'S05',refs:['S05'],contrast:'不适用'})
+          analysis:'墙体与右腿重叠',ruleId:'S05',refs:['S05','S03'],contrast:null})
         Object.assign(decisions.comparison,{gsb:'B好',margin:2,scoreRef:'M2'})
         decisions.comparison.basis.splice(0,1,id+'.1',id+'.2')
       }
       if (req.videos.some(v=>v.cards.length)) await new Promise(r=>resolveAI=r)
       const v2=requests.length>1 && first
+      if (v2) for(const v of decisions.videos) for(const i of v.items) delete i.reason
       if (v2) Object.assign(decisions.comparison,{mainRelation:{A:'基本成立',B:'基本成立'},extent:{A:'多处',B:'未说明'},margin:4,scoreRef:'M4'})
       return reply({requestId:req.requestId,report:{decisions,...(v2?{warnings:['M4 条件需复核 · A 侧主要空间关系基本成立']}:{}),ruleVersion:book.version,promptHash:'hash',seal:'validated',missingUp:[],
         modelLabel:'mock',attempts:1,costYuan:0.00177,elapsedSeconds:4,usage:{total_tokens:2056,cached_tokens:0}}})
     }
     if(path==='/spatial/verify') return reply(!rejectVerify && req.report.seal==='validated'?req.report:{error:'invalid seal'})
     if(path==='/spatial/revise') {
+      assert(req.decisions.videos.every(v=>v.items.every(i=>!('reason' in i))),'revision removes old item reason')
+      if(!req.decisions.comparison) assert(req.decisions.videos[0].items[0].contrast===null,'blank contrast normalized')
       if(req.decisions.comparison) {
         assert(req.decisions.comparison.mainRelation.A==='明显受损' && req.decisions.comparison.extent.B==='未说明','manual evidence')
         const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([req.report.seal,req.decisions])))
@@ -285,9 +288,9 @@ function harness(book) {
       assert(ninth?.querySelector('summary').textContent.includes('无故消失按是否有生命区分归类（S03 / S02）') &&
         ninth.querySelector('.rule-detail').textContent.includes(book.supplement.cases[8].text),'disappearance title and body')
       const switches = () => qa('#settingsContent > :first-child [role=switch]')
-      assert(switches().map(s=>s.checked).join() === 'true,false,false','default evidence visibility')
+      assert(switches().map(s=>s.checked).join() === 'false,true,false','default evidence visibility')
       if (location.hash==='#rules') return
-      switches()[0].click()
+      switches()[1].click()
       click('#settingsContent .secondary-btn')
       await tick()
       assert(calls.includes('/spatial/rules/rebuild') && q('#settingsContent').textContent.includes(book.version),'rebuild from settings')
@@ -342,9 +345,7 @@ function harness(book) {
       releaseB()
       await tick()
       assert(document.activeElement===focused && q('#videoProgressText').textContent==='100%','background sync preserves focus')
-      generate()
-      await tick()
-      assert(!requests.length && !q('#peFooter .primary-btn').disabled,'consent required without check gate')
+      assert(q('#peFooter .primary-btn').textContent.includes('保存检查记录'),'empty pair uses local check')
       assert(q('.pe-input .section-bar .pe-tabs') && q('.pe-card .desc-textarea') && q('.pe-input .model-pill'),'shared composer')
       click('.pe-input .add-card-inline-btn')
       assert(qa('.pe-card').length===2 && counts()==='0,0','add empty card')
@@ -544,8 +545,8 @@ function harness(book) {
       type('[aria-label="修订分类"]','Q01','change')
       assert(!q('[aria-label="GSB"]').value,'stale comparison reset')
       type('[aria-label="条件对应"]','视角待核对')
-      type('[aria-label="判定理由"]','角度不明')
-      type('[aria-label="相近类别辨析"]','不适用')
+      assert(!q('[aria-label="判定理由"]'),'no redundant item reason')
+      type('[aria-label="相近类别辨析"]','  ')
       type('[aria-label="待确认事项"]','是否可比视角')
       button('校验并保存修订')
       await tick()
@@ -604,7 +605,7 @@ function harness(book) {
       tab(1)
       generate()
       await tick()
-      assert(q('.pe-verdict')?.textContent==='相当' && requests.at(-1).authorized && requests.at(-1).videos.every(v=>v.checked && !v.cards.length),'empty A/B means no issues')
+      assert(q('.pe-verdict')?.textContent==='相当' && !requests.at(-1).authorized && !requests.at(-1).policy && requests.at(-1).videos.every(v=>v.checked && !v.cards.length),'empty A/B means no issues')
       question('example-3',['A','?','C'])
       await tick()
       assert(!tabs() && qa('#peMain > .pe-box .pe-row input').length===3,'ambiguous')

@@ -58,6 +58,8 @@ def diagnose(c, rows):
 def report(path):
     head,*rows=[json.loads(s) for s in path.read_text(encoding='utf8').splitlines()]
     inventory=[VIEWPOINT] if head.get('suite')=='A10' else CASES
+    if head.get('suite')=='speed':
+        inventory=[*CASES,VIEWPOINT]
     require(head['casesHash']==spatial.fingerprint(inventory),'case version mismatch')
     cases=inventory[:head['limit']]
     n=head['repeats']
@@ -145,6 +147,8 @@ def report(path):
         f"规则 {head['rule']}。可下载[脱敏逐次记录]({path.name})复算。每批最多三道不同题并发，同一题跨轮重复。耗时按单次 HTTPS 发送至读取完毕计。费用为估算值，实际以供应商账单为准。",'',
         '使用合成 UP 和观察原文，不附截图。每题每轮独立调用，关闭重试，不复用生成结果。供应商前缀缓存沿用生产配置。分类按侧别、顺序、细类、拆分编号和同根回指严格比较。被拦截计失败，不当作一致。极差只取全轮有效题。正例和排除例按整题每轮计，B1/B2 单列。两种表述均接受 S01 或 S03，分类一致要求编号相同。',
         '预期见 [案例集](../../tests/spatial_baseline_cases.json)。每侧按顺序逐项匹配，竖线表示可选，禁止其他类别、增删项和不合法的比较组合。通过表示符合预设集合及本地校验，不代表每档都经人工金标确认。仅定位可观测分歧，不能据此反推模型内部推理。'])
+    if head.get('suite')=='speed':
+        lines.append('附加题见 [A10 水井与书](../../tests/spatial_baseline_viewpoint.json)，仅接受 S04。')
     return '\n'.join(lines)+'\n'
 
 

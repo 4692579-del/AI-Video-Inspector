@@ -97,7 +97,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
   let policy: Policy | undefined
   let modelSaving = false
   const displayKey = 'avi_pe_rm:reportSections:v1'
-  const visibleSections = new Set<ReportSection>(['comparison'])
+  const visibleSections = new Set<ReportSection>(['contrast'])
   function applyDisplay() {
     view.dataset.visibleSections = [...visibleSections].join(' ')
   }
@@ -371,7 +371,9 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     }
     if (!changes) {
       const result = renderReport(d,SpatialBook,secureCopy,()=>{
-        editing.set(d,structuredClone(report.decisions))
+        const changes = structuredClone(report.decisions)
+        for (const v of changes.videos) for (const item of v.items) delete item.reason
+        editing.set(d,changes)
         draw()
       })
       const previous = d.previousReport
@@ -529,7 +531,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     }
     const count = evaluated(d).reduce((n,v) => n + v.cards.filter(hasInput).length, 0)
     const all=evaluated(d)
-    const modelNeeded=count>0 || (all.map(x=>x.id).sort().join(',')==='A,B' && (all[0].up||'')===(all[1].up||''))
+    const modelNeeded=count>0
     if (modelNeeded && policy) {
       const missing=all.filter(v=>!v.up?.trim()).map(v=>v.id)
       if (missing.length) footer.append(el('small','未读取到视频 '+missing.join('、')+' 的参考文案，请在网页展开文案，等待自动读取。','pe-notice'))

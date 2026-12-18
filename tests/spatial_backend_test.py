@@ -43,7 +43,7 @@ def response(videos):
     rows = []
     for v in videos:
         items = [dict(id=c['id'], observation=c['description'], ruleId='S02', refs=['S02','ROOT'],
-                      description='杯子位置突变', reason='连续动作中道具位置矛盾', analysis='同一角度杯子从手里到远处',
+                      description='杯子位置突变', analysis='同一角度杯子从手里到远处',
                       contrast='变化的是道具', upQuote=None, upEffect=None, confirm=None,
                       duplicateOf=None, severity='清楚可见', impact='仅局部') for c in v['cards']]
         rows.append(dict(id=v['id'],items=items))
@@ -198,7 +198,7 @@ class Spatial(unittest.TestCase):
         raw = response(self.vs)
         items = raw['videos'][0]['items']
         items[0].update(ruleId='S05', refs=['S05','ROOT'], description=card['description'],
-                        analysis='同一处窗墙错位', reason='同根', contrast='不适用')
+                        analysis='同一处窗墙错位', contrast=None)
         report = spatial.checked_report(self.root,self.req,raw,{},BOOK,PH)
         self.assertEqual(report['decisions']['comparison']['basis'], [card['id']])
         for phrase in ('只输出一个 S05','合写穿墙与悬空','分为两项 S05','后续项按 DUP 处理'):
@@ -206,11 +206,12 @@ class Spatial(unittest.TestCase):
         first, second = '人物腿部穿墙', '另一侧桌上的杯子穿入桌面'
         card['description'] = first+'，'+second
         items[:] = [dict(items[0], id=card['id']+f'.{n}', observation=part, description=part,
-                         analysis=part, reason='独立穿透') for n,part in enumerate([first,second],1)]
+                         analysis=part) for n,part in enumerate([first,second],1)]
         raw['comparison']['basis'] = [item['id'] for item in items]
         report = spatial.checked_report(self.root,self.req,raw,{},BOOK,PH)
         self.assertEqual(len(report['decisions']['comparison']['basis']),2)
         report.pop('seal')
+        for item in items: item.update(reason='独立穿透',contrast='不适用')
         report['promptHash'] = spatial.MULTI_ITEM_PROMPT_HASH
         report.pop('warnings')
         for key in ('mainRelation','extent'): report['decisions']['comparison'].pop(key)
@@ -239,7 +240,7 @@ class Spatial(unittest.TestCase):
         self.assertEqual(report['decisions']['comparison']['basis'],[a['id'],b['id']])
         self.assertEqual(spatial.verify(self.root,dict(self.req,report=report)),report)
         edited = deepcopy(report['decisions'])
-        edited['videos'][0]['items'][1]['reason']='腿部与墙体空间重叠'
+        edited['videos'][0]['items'][1]['analysis']='腿部与墙体空间重叠'
         body=json.dumps([report['seal'],edited],ensure_ascii=False,separators=(',',':')).encode()
         revised=spatial.verify(self.root,dict(self.req,report=report,decisions=edited,
             reviewedComparison=hashlib.sha256(body).hexdigest()),True)
@@ -287,6 +288,7 @@ class Spatial(unittest.TestCase):
         original = '场景 🌿\n' + '共用原文。'*1800 + 'END'
         for v in self.vs:
             v['up']['original'] = original
+        problem(self.vs[0])
         self.generate()
         problem(self.vs[1])
         self.generate()
@@ -426,14 +428,25 @@ class Spatial(unittest.TestCase):
         (folder/'frames.json').write_bytes(b'{}')
         with self.assertRaisesRegex(ValueError,'索引'): self.generate()
 
-    def test_empty_pair_requires_authorized_ai(self):
+    def test_empty_pair_local_signed(self):
         self.vs[1]['checked']=False
         with self.assertRaises(ValueError): self.generate()
         self.vs[1]['checked']=True
-        with patch.dict(self.req, authorized=False),self.assertRaises(ValueError): self.generate()
+        with patch.dict(self.req, authorized=False, policy=None), patch.object(spatial,'strategy',side_effect=AssertionError):
+            report = self.generate()
         self.assertFalse(self.calls)
-        self.assertEqual(self.generate()['decisions']['comparison']['margin'],0)
-        self.assertEqual(len(self.calls),1)
+        self.assertEqual((report['attempts'],report['costYuan'],report['usage']['total_tokens']),(0,0,0))
+        self.assertIsNone(report['fingerprints']['body'])
+        pair = report['decisions']['comparison']
+        self.assertEqual((pair['gsb'],pair['margin'],pair['scoreRef'],pair['basis']),('相当',0,'M0',[]))
+        self.assertEqual(pair['mainRelation'],dict(A='基本成立',B='基本成立'))
+        self.assertEqual(pair['extent'],dict(A='未说明',B='未说明'))
+        req=dict(self.req,report=report)
+        self.assertEqual(spatial.verify(self.root,req),report)
+        with patch.dict(pair,margin=1),self.assertRaises(ValueError): spatial.verify(self.root,req)
+        self.vs[1]['up']['original']='另一份文案'
+        self.assertIsNone(self.generate()['decisions']['comparison'])
+        self.assertFalse(self.calls)
 
     def test_nonpair_checked_empty_or_many(self):
         self.vs.extend(video(x) for x in 'CDE')
@@ -483,6 +496,8 @@ class Spatial(unittest.TestCase):
             for decisions in (raw, bad):
                 old.pop('warnings',None)
                 old['decisions'] = deepcopy(decisions)
+                for v in old['decisions']['videos']:
+                    for i in v['items']: i['reason']='旧版理由'
                 for key in ('mainRelation','extent'): old['decisions']['comparison'].pop(key)
                 signed = dict(old,seal=spatial.seal(self.root,self.req,old))
                 req = dict(self.req,report=signed)
@@ -519,7 +534,9 @@ class Spatial(unittest.TestCase):
         old_hash = spatial.PRE_DEFAULT_V2_HASH
         self.assertNotEqual(old_hash, PH)
         # A prompt convention must not rewrite signed assessments or become a hard gate.
+        problem(self.vs[0])
         report = self.generate()
+        report['decisions']['videos'][0]['items'][0]['reason']='旧版理由'
         self.assertEqual(report['decisions']['comparison']['mainRelation']['A'], '未说明')
         report.pop('seal')
         report['promptHash'] = old_hash
@@ -532,7 +549,7 @@ class Spatial(unittest.TestCase):
 
     def test_v2_contract(self):
         item, pair = [json.loads(line) for line in PREFIX.splitlines() if line.startswith('{')]
-        self.assertEqual(list(item['videos'][0]['items'][0]),'id observation analysis reason contrast ruleId refs confirm duplicateOf upQuote upEffect severity impact description'.split())
+        self.assertEqual(list(item['videos'][0]['items'][0]),'id observation analysis contrast ruleId refs confirm duplicateOf upQuote upEffect severity impact description'.split())
         self.assertEqual(list(pair),'basis mainRelation extent dispute reason gsb margin scoreRef'.split())
         problem(self.vs[0])
         raw=response(self.vs)
@@ -569,6 +586,7 @@ class Spatial(unittest.TestCase):
         legacy=deepcopy(report)
         for k in ('seal','warnings'): legacy.pop(k)
         for k in ('mainRelation','extent'): legacy['decisions']['comparison'].pop(k)
+        legacy['decisions']['videos'][0]['items'][0]['reason']='旧版理由'
         legacy['promptHash']=spatial.V1_PROMPT_HASH
         legacy['seal']=spatial.seal(self.root,self.req,legacy)
         req=dict(self.req,report=legacy)
@@ -669,6 +687,29 @@ class Spatial(unittest.TestCase):
         with patch.object(baseline.providers,'dump'):
             baseline.preflight([case],cfg,baseline.SOL,1)
 
+    def test_slim_item_and_signed_previous_v2(self):
+        problem(self.vs[0])
+        report=self.generate()
+        item=report['decisions']['videos'][0]['items'][0]
+        self.assertNotIn('reason',item)
+        with patch.dict(item,contrast=None): self.audit(report['decisions'])
+        old=deepcopy(report)
+        old.pop('seal')
+        old['promptHash']=spatial.PRE_SLIM_V2_HASH
+        prior=old['decisions']['videos'][0]['items'][0]
+        prior['reason']='旧版签名理由'
+        old['seal']=spatial.seal(self.root,self.req,old)
+        req=dict(self.req,report=old)
+        self.assertEqual(spatial.verify(self.root,req),old)
+        with patch.dict(prior,reason='篡改'),self.assertRaises(ValueError): spatial.verify(self.root,req)
+        new=report['decisions']
+        item['contrast']=None
+        review=json.dumps([old['seal'],new],ensure_ascii=False,separators=(',',':')).encode()
+        revised=spatial.verify(self.root,dict(req,decisions=new,reviewedComparison=hashlib.sha256(review).hexdigest()),True)
+        self.assertEqual(revised['promptHash'],PH)
+        self.assertEqual(spatial.verify(self.root,dict(self.req,report=revised)),revised)
+        self.assertEqual(prior['reason'],'旧版签名理由')
+
     def test_previous_supplement_prompt_signatures(self):
         report = self.generate()
         report.pop('seal')
@@ -748,9 +789,9 @@ class Spatial(unittest.TestCase):
         item=r['videos'][0]['items'][0]
         for change in [dict(id='private-B0'),dict(observation='篡改'),dict(ruleId='R08'),dict(label='自创'),
                        dict(ruleId='S04'),dict(refs=[]),dict(refs=['S02','Fake']),dict(refs=['S02','S02']),
-                       dict(analysis=''),dict(reason=' '),dict(contrast=''),dict(description=''),dict(confirm='?'),
+                       dict(analysis=''),dict(reason=' '),dict(contrast=''),dict(contrast='  '),dict(contrast=False),dict(contrast=[]),dict(reason='旧理由'),dict(description=''),dict(confirm='?'),
                        dict(duplicateOf=item['id']),dict(severity=None),dict(impact=None),dict(ruleId='E05',refs=['E05']),
-                       dict(reference=True),dict(reason='参考一致性：不一致'),dict(upQuote='瞬移'),dict(quote='编造原文')]:
+                       dict(reference=True),dict(analysis='参考一致性：不一致'),dict(upQuote='瞬移'),dict(quote='编造原文')]:
             with self.subTest(change=change),patch.dict(item,change),self.assertRaises(ValueError):
                 self.audit(r)
         for change in [dict(id='B'),dict(score=4),dict(items=[]),dict(items=[item,item]),dict(labels=['无'])]:
@@ -877,13 +918,14 @@ class Spatial(unittest.TestCase):
         self.assertEqual(len(self.calls),1)
 
     def test_all_models_same_guard(self):
+        problem(self.vs[0])
         for model, cfg in self.cfg['models'].items():
             with self.subTest(model=model),patch.dict(self.policy,model=model,endpoint=cfg['url']),patch(
                     'providers.env_map',return_value={cfg['key']:'test-only'}):
                 def malformed(m,body,*args):
                     self.assertIn(PREFIX[:30],body.decode())
-                    raw=response(self.vs)
-                    raw['comparison'].update(margin=1)
+                    raw=alias(response(self.vs))
+                    raw['comparison'].update(margin=0)
                     return 200,json.dumps(dict(output_text=json.dumps(raw))).encode()
                 with self.assertRaisesRegex(ValueError,'D2'):
                     spatial.generate(self.root,self.req,Control(),malformed)

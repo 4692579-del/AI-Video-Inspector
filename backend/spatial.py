@@ -10,7 +10,7 @@ import time
 
 from spatial_reference import distill_reference
 from spatial_policy import load_policy, SHA256 as POLICY_HASH
-from spatial_rules import (PRE_DEFAULT_V2_HASH, PRE_VIEWPOINT_V2_HASH, PRE_DISAPPEARANCE_V2_HASH, V1_PROMPT_HASH, snapshot,
+from spatial_rules import (PRE_SLIM_V2_HASH, PRE_DEFAULT_V2_HASH, PRE_VIEWPOINT_V2_HASH, PRE_DISAPPEARANCE_V2_HASH, V1_PROMPT_HASH, snapshot,
                            PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH,
                            PRE_LABEL_TIE_PROMPT_HASH)
 from spatial_guard import comparison_warnings, audit, require, exact, nonempty
@@ -208,11 +208,11 @@ def seal(cache, req, report):
     return hmac.digest(key, body, 'sha256').hex()
 
 
-def check_output(videos, raw, refs, aliases=None, *, legacy=False):
+def check_output(videos, raw, refs, aliases=None, *, legacy=False, old_items=False):
     try:
         if aliases is not None:
             restore_ids(raw, aliases)
-        audit(videos, raw, pair_eligible(videos), refs, legacy=legacy)
+        audit(videos, raw, pair_eligible(videos), refs, legacy=legacy, old_items=old_items)
     except ValueError as exc:
         # Never use arbitrary words from model field names as rule identifiers.
         match = re.match(r'^(?:\w+ 第\d+条 · )?([A-Z]+\d*) ', str(exc))
@@ -233,7 +233,7 @@ def checked_report(cache, req, raw, meta, book, prompt_hash, aliases=None):
 def verify(cache, req, revise=False):
     videos, _ = prepare(req)
     book, _, ph = snapshot()
-    v2_hashes = (ph, PRE_DEFAULT_V2_HASH, PRE_VIEWPOINT_V2_HASH, PRE_DISAPPEARANCE_V2_HASH)
+    v2_hashes = (ph, PRE_SLIM_V2_HASH, PRE_DEFAULT_V2_HASH, PRE_VIEWPOINT_V2_HASH, PRE_DISAPPEARANCE_V2_HASH)
     report = req.get('report')
     require(isinstance(report, dict) and report.get('ruleVersion') == req.get('ruleVersion') == book['version']
             and report.get('promptHash') in (*v2_hashes, V1_PROMPT_HASH, PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH),
@@ -244,7 +244,7 @@ def verify(cache, req, revise=False):
             '结果未经校验、已被修改或与当前输入不符')
     # Only a verified signature over a known older prompt permits the v1 shape.
     legacy = report['promptHash'] not in v2_hashes
-    check_output(videos, report['decisions'], book['refs'], legacy=legacy)
+    check_output(videos, report['decisions'], book['refs'], legacy=legacy, old_items=report['promptHash'] != ph)
     if not legacy:
         require(report.get('warnings') == comparison_warnings(report['decisions']['comparison']),
                 '比较条件提示与结果不符')
@@ -292,9 +292,14 @@ def generate(cache, req, ctrl, transport=send_https):
         return transport(model, body, timeout, control, ledger)
 
     aliases = None
-    if not count and not pair_eligible(videos):
+    if not count:
         trace['facts'] = fact_hash(videos, images)
         raw = dict(videos=[dict(id=v['id'], items=[]) for v in videos], comparison=None)
+        if pair_eligible(videos):
+            raw['comparison'] = dict(
+                basis=[], mainRelation=dict(A='基本成立', B='基本成立'), extent=dict(A='未说明', B='未说明'),
+                dispute=None, reason='A、B 均已完成人工检查，双方均无问题记录。按场景 1 判为相当。',
+                gsb='相当', margin=0, scoreRef='M0')
         meta = dict(attempts=0, modelLabel='本地检查记录', elapsedSeconds=0, costYuan=0,
                     usage=dict(total_tokens=0, cached_tokens=0))
     else:

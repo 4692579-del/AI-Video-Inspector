@@ -29,6 +29,17 @@ class BaselineTests(unittest.TestCase):
                 b.main()
             send.assert_not_called()
 
+    def test_speed_inventory_and_effort(self):
+        with patch('sys.argv',['test','--dry-run','--speed']), patch.object(b.providers,'load_raw_config',return_value=self.cfg), \
+                patch.object(b,'preflight') as preflight, patch.object(b.providers,'send_https') as send:
+            m=self.cfg['models'][b.SOL]
+            with patch.dict(self.cfg,activeModel=b.SOL), patch.dict(m,thinkingLevel='medium'):
+                b.main()
+                preflight.assert_called_once_with([*b.CASES,b.VIEWPOINT],self.cfg,b.SOL,3)
+                m['thinkingLevel']='low'
+                with self.assertRaisesRegex(RuntimeError,'medium required'): b.main()
+            send.assert_not_called()
+
     def test_forbidden(self):
         for name,change in [('A1',dict(labels=[['S02'],[]])),('A3',dict(labels=[['S05','S03'],[]])),
                             ('A4',dict(margin=2)),('A6',dict(labels=[['S02'],[]])),

@@ -14,7 +14,7 @@ export interface Video {
 }
 export interface Item {
   id: string; observation: string; description: string; ruleId: string
-  analysis: string; reason: string; contrast: string; refs: string[]
+  analysis: string; reason?: string; contrast: string | null; refs: string[]
   upQuote: string | null; upEffect: string | null; confirm: string | null
   duplicateOf: string | null; severity: string | null; impact: string | null
 }
@@ -123,8 +123,7 @@ export function payload(d: Draft) {
 }
 
 export function needsModel(videos: ReturnType<typeof payload>) {
-  return videos.some(v => v.cards.length) || (videos.map(v => v.id).sort().join(',') === 'A,B'
-    && videos[0].up.original === videos[1].up.original)
+  return videos.some(v => v.cards.length)
 }
 
 export function syncPrompts(d: Draft, scene: Scene) {

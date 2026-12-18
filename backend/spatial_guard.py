@@ -3,7 +3,7 @@ import re
 from spatial_policy import allowed_scores
 from spatial_rules import LABELS, OTHER
 
-ITEM = 'id observation description ruleId analysis reason contrast refs upQuote upEffect confirm duplicateOf severity impact'
+ITEM = 'id observation description ruleId analysis contrast refs upQuote upEffect confirm duplicateOf severity impact'
 
 
 def require(ok, detail):
@@ -30,12 +30,15 @@ def text(value):
     return nonempty(value) and value.strip() not in ('不适用', '无', 'null', 'N/A', '-', '略')
 
 
-def check_item(i, up, prior, refs):
-    exact(i, ITEM)
+def check_item(i, up, prior, refs, *, old_items):
     code = i['ruleId']
     require(nonempty(code) and (code in LABELS or code in OTHER), f'D3 第三节未定义此分类或处理代码 {code!r}')
-    require(all(text(i[k]) for k in ('analysis', 'reason', 'description')) and nonempty(i['contrast']),
-            '缺少专业表述、条件对应、结论理由或类别辨析')
+    require(text(i['analysis']) and text(i['description']), '缺少专业表述或条件分析')
+    if old_items:
+        require(text(i['reason']) and nonempty(i['contrast']), '旧报告缺少理由或辨析')
+        check_prose(i['reason'])
+    else:
+        require(i['contrast'] is None or nonempty(i['contrast']), '类别辨析必须为非空文本或 null')
     citations = i['refs']
     require(isinstance(citations, list) and citations and all(nonempty(x) and x in refs for x in citations)
             and len(set(citations)) == len(citations), '索引不存在、为空或重复')
@@ -61,7 +64,7 @@ def check_item(i, up, prior, refs):
         require(text(i['severity']) and text(i['impact']), 'WEIGH 缺少严重程度或影响依据')
     else:
         require(i['severity'] is None and i['impact'] is None, '非独立空间项不能提供评分条件')
-    for k in ('description','analysis','reason','contrast','impact','severity','confirm','upEffect'):
+    for k in ('description','analysis','contrast','impact','severity','confirm','upEffect'):
         check_prose(i[k])
 
 
@@ -82,11 +85,11 @@ def check_prose(prose, pair=None):
                     f'D2 {key}={value} 与相对比较字段不一致或出现在问题卡片中')
 
 
-def check_sources(cards, items):
+def check_sources(cards, items, *, old_items):
     # The suffix identifies an output, never a new input card or a new frame source.
     require(isinstance(items, list), 'D3 缺少问题列表')
     for item in items:
-        exact(item, ITEM)
+        exact(item, ITEM + ' reason' if old_items else ITEM)
         require(nonempty(item['id']) and nonempty(item['observation']), 'D3 缺少问题编号或原文')
     separators = r'[\s，,。；;、！？!?：:]*'
     pos = 0
@@ -133,7 +136,7 @@ def comparison_warnings(pair):
     return [f"M{pair['margin']} 条件需复核 · {issue}" for issue in issues]
 
 
-def audit(videos, raw, eligible, refs, *, legacy=False):
+def audit(videos, raw, eligible, refs, *, legacy=False, old_items=False):
     exact(raw, 'videos comparison')
     rows = raw['videos']
     require(isinstance(rows, list) and len(rows) == len(videos), 'D3 视频数不符')
@@ -144,11 +147,11 @@ def audit(videos, raw, eligible, refs, *, legacy=False):
         vid = v['id']
         require(v['checked'] is True and row['id'] == vid,
                 f'W1 视频 {vid} 未检查或顺序无效')
-        check_sources(v['cards'], row['items'])
+        check_sources(v['cards'], row['items'], old_items=old_items)
         prior = set()
         for num, item in enumerate(row['items'], 1):
             try:
-                check_item(item, v['up']['original'], prior, refs)
+                check_item(item, v['up']['original'], prior, refs, old_items=old_items)
             except ValueError as exc:
                 raise ValueError(f'{vid} 第{num}条 · {exc}') from exc
             if item['ruleId'] in LABELS:

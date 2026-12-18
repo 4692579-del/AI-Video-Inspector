@@ -61,7 +61,7 @@ def fixture(c, req):
             if code in LABELS:
                 basis.append(idx)
             items.append(dict(id=idx, observation=obs, description=obs, analysis='离线条件',
-                              reason='离线理由', contrast='离线辨析', ruleId=code,
+                              contrast=None, ruleId=code,
                               refs=['ROOT' if code=='DUP' else code], confirm=None,
                               duplicateOf=c.get('dup') if code=='DUP' else None,
                               upQuote=None, upEffect=None, severity='局部' if code in LABELS else None,
@@ -192,6 +192,7 @@ def main():
     parser.add_argument('--repeats',type=int,default=3,choices=range(1,4))
     selection=parser.add_mutually_exclusive_group()
     selection.add_argument('--viewpoint',action='store_true',help='run only the standalone A10 regression')
+    selection.add_argument('--speed',action='store_true',help='15 original cases plus A10, medium only')
     selection.add_argument('--limit',type=int,default=15,choices=range(1,16))
     parser.add_argument('--model',help='must match the active spatial model')
     args=parser.parse_args()
@@ -199,6 +200,9 @@ def main():
     key=args.model or cfg['activeModel']
     require(key==cfg['activeModel']==SOL,'only the current approved spatial model is allowed')
     cases=[VIEWPOINT] if args.viewpoint else CASES[:args.limit]
+    if args.speed:
+        require(cfg['models'][key]['thinkingLevel']=='medium','medium required')
+        cases=[*CASES,VIEWPOINT]
     # No provider ledger serialization, including on errors.
     with patch.object(providers,'dump',return_value=None):
         traces=preflight(cases,cfg,key,args.repeats)
@@ -209,9 +213,11 @@ def main():
         tag='A10-' if args.viewpoint else ''
         path=OUT/f'spatial-{ph[:12]}-{tag}{len(cases)}x{args.repeats}.jsonl'
         header=dict(model=key,thinking=cfg['models'][key]['thinkingLevel'],rule=book['version'],
-                    promptHash=ph,casesHash=spatial.fingerprint(cases if args.viewpoint else CASES),repeats=args.repeats,limit=len(cases))
+                    promptHash=ph,casesHash=spatial.fingerprint(cases if args.viewpoint or args.speed else CASES),repeats=args.repeats,limit=len(cases))
         if args.viewpoint:
             header['suite']='A10'
+        if args.speed:
+            header['suite']='speed'
         with path.open('x',encoding='utf8') as f:
             print(json.dumps(header),file=f,flush=True)
             with ThreadPoolExecutor(max_workers=3) as pool:

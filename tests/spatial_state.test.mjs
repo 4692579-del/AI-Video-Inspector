@@ -92,10 +92,11 @@ test('full original per source, no translated fallback, changes invalidate',()=>
   input.videos.reverse()
   input.videos[0].spatialUp=up
   assert.equal(syncPrompts(d,discover(input)),true)
-  assert.equal(needsModel(payload(d)),true)
+  assert.equal(needsModel(payload(d)),false)
   assert.equal(syncPrompts(d,discover(input)),false)
   const c=addCard(d.videos[0])
   c.description=' 原话 '
+  assert.equal(needsModel(payload(d)),true)
   assert.equal(payload(d)[0].cards[0].description,' 原话 ')
   c.frames=[{cardId:'wrong',videoId:'A'}]
   assert.throws(()=>payload(d), /来源异常/)

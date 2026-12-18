@@ -120,7 +120,7 @@ export function renderReport(d: Draft, book: Book, copy: (s:string) => Promise<b
                              edit:()=>void) {
   const r = d.report!
   const generated = r.attempts > 0 && !r.edited
-  const hasContent = (text: string | null) => !!text?.trim() && !['不适用','无','N/A','-'].includes(text.trim())
+  const hasContent = (text: string | null) => !!text?.trim() && !['不适用','无','N/A','-','null','略'].includes(text.trim())
   function markGenerated(heading: HTMLElement, show = true) {
     if (generated && show) {
       heading.classList.add('pe-ai-title')
@@ -198,12 +198,11 @@ export function renderReport(d: Draft, book: Book, copy: (s:string) => Promise<b
       const other = i.refs.filter(id => id !== primary)
       const categories = other.filter(id => Object.hasOwn(book.labels,id) || Object.hasOwn(book.exclude,id))
       const context = other.filter(id => !categories.includes(id))
-      const contrast = i.contrast.trim()
-      if (categories.length || hasContent(contrast)) {
+      const contrast = i.contrast?.trim() ?? ''
+      if (hasContent(contrast)) {
         const comparison = optionalEvidence(book,categories,'contrast')
         const heading = comparison.querySelector('summary')!
-        if (hasContent(contrast)) heading.after(markGenerated(el('b','区别说明')), el('p',contrast))
-        else heading.after(el('p','本次判定未说明具体区别，请结合下方条款核对。'))
+        heading.after(markGenerated(el('b','区别说明')), el('p',contrast))
         if (categories.length) heading.after(el('p','仅供对照，未判定为 ' + categories.join('、') + '。','section-hint'))
         section.append(comparison)
       }
@@ -263,10 +262,11 @@ export function editor(d:Draft, data:Decisions, apply:()=>void, cancel:()=>void)
     const fields=el('div','','pe-stack')
     function drawFields(){
       fields.replaceChildren()
-      const props = ['description','analysis','reason','contrast','upQuote','upEffect'] as const
-      const labels = ['专业描述','条件对应','判定理由','相近类别辨析','参考文案原文片段','参考文案影响']
+      const props = ['description','analysis','contrast','upQuote','upEffect'] as const
+      const labels = ['专业描述','条件对应','相近类别辨析','参考文案原文片段','参考文案影响']
       props.forEach((k,j)=>fields.append(el('small',labels[j]),input(i[k]||'',labels[j],s=>{
-        if(k==='upQuote'||k==='upEffect') i[k]=s||null
+        if(k==='contrast') i.contrast=s.trim()||null
+        else if(k==='upQuote'||k==='upEffect') i[k]=s||null
         else i[k]=s
         resetComparison()
       },true)))
@@ -281,7 +281,8 @@ export function editor(d:Draft, data:Decisions, apply:()=>void, cancel:()=>void)
       i.ruleId=code
       i.refs=[({DUP:'ROOT',OUT:'SCOPE',Q01:'TASK',Q02:'FAIL'} as Record<string,string>)[code]||code]
       i.severity=i.impact=i.confirm=i.duplicateOf=i.upQuote=i.upEffect=null
-      i.reason=i.analysis=i.contrast=''
+      i.analysis=''
+      i.contrast=null
       drawFields()
       resetComparison()
     }),fields)
