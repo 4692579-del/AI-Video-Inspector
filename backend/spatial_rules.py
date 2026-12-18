@@ -30,20 +30,26 @@ def build_rule_prompt(book):
 单一现象保留原卡号 c1，observation 逐字复制整段 description。多个独立现象按顺序使用 c1.1、c1.2、…，每项 observation 逐字复制对应连续原文片段，拼接后覆盖全部原文（仅可略去分隔标点和空白），不重复、不改写。共享主语可在专业表述中补足。每项独立给出分类与依据。例：同卡“人物突然瞬移到窗边，右腿穿进墙里”，仅当瞬移与穿墙有各自独立证据时才分为 c1.1 “人物突然瞬移到窗边”和 c1.2 “右腿穿进墙里”，如均成立则 basis 为 ["c1.1","c1.2"]。同一现象只归一个类别，其他候选仅作辨析，contrast 说明引用的相近类别为何不适用。
 返回纯 JSON，逐个保留视频和卡号，空侧 items=[]。仅下列字段，未适用用 null。示意结构：""",
         json.dumps({'videos':[{'id':'A','items':[dict(
-            id='c1', observation='对应的人工原文', description='专业表述', ruleId='E01',
-            analysis='事实与条件对应，含必要的UP缺失或冲突影响', reason='简短结论依据',
-            contrast='相近分类辨析或不适用', refs=['E01','P2'], upQuote=None, upEffect=None,
-            confirm=None, duplicateOf=None, severity=None, impact=None)]}],
+            id='c1', observation='对应的人工原文', analysis='事实与条件对应，含必要的UP缺失或冲突影响', reason='简短结论依据',
+            contrast='相近分类辨析或不适用', ruleId='E01', refs=['E01','P2'],
+            confirm=None, duplicateOf=None, upQuote=None, upEffect=None,
+            severity=None, impact=None, description='专业表述')]}],
             'comparison':None}, ensure_ascii=False),
         """refs 是适用的真实索引数组，S/E 必含自身，OUT 必含 SCOPE 或有关 S 定义，DUP 含 ROOT，Q01 含所缺条件对应的定义或条款，Q02 含 FAIL。不要转写规则原文。UP 缺失时 upQuote 必须 null，影响可用 upEffect 说明。有原文时仅 UP 实质影响时 upQuote 摘取对应原文连续片段并给 upEffect 原因，E04 必填。confirm 仅 Q 类必填，duplicateOf 仅 DUP 填被引用问题的完整 id。
 仅 S 问题填 severity 和 impact。severity 用简短自然语言说明本现象的严重程度，impact 分析主体重要性、范围、持续情况和依据，未知不猜。不要给每侧评分或分档。
 【由你主判相对比较与推荐】pairEligible=false 只独立分析各视频，comparison 必须 null。只比较正式的 A/B pair。出现 Q02 必须 null。Q01 不计入已确认问题，说明待确认条件是否影响比较，必要时暂缓返回 null。白名单允许平局且两条均可看、确有争议无法可靠区分时，可按 DISPUTE 判相当/0 并明确写争议位置。若其他已确认空间事实仍足以可靠区分，可据此比较并说明原因。无以上情况必须输出 comparison 对象，格式如下：
-{"gsb":"B好","margin":3,"scoreRef":"M3","basis":["c1"],"reason":"按实际记录说明双方关键差异、时间、可见事实、影响与档位依据","dispute":null}
+{"basis":["c1"],"mainRelation":{"A":"未说明","B":"基本成立"},"extent":{"A":"局部","B":"未说明"},"dispute":null,"reason":"按实际记录说明双方关键差异、时间、可见事实、影响与档位依据","gsb":"B好","margin":3,"scoreRef":"M3"}
+按示例先分析证据再给结论。比较时先列 basis，再分别根据两侧事实填 mainRelation（主要空间关系：基本成立 / 明显受损 / 未说明）和 extent（错误影响范围：局部 / 多处 / 未说明）。两项都必须包含 A、B，缺乏依据保留未说明，不能按帧数或标签数推断范围。仅 mainRelation 适用以下约定：某侧已完成人工检查（checked: true）且没有任何纳入计分的空间问题（包括空侧或全部记录归入 E01–E05）时，默认视为未发现空间异常，该侧 mainRelation 统一填“基本成立”；若人工原文明示画面看不清或无法判断，则填“未说明”。extent 仍按实际证据填写，不得编造。枚举仅辅助核对 M3/M4/M5 必要条件，严禁机械换算分差。M4 核对较差侧主要关系是否明显受损及较好侧是否基本自洽，M5 还须核对多处持续崩坏和另一侧清楚稳定。
 """,
         policy_prompt(load_policy()),
         """scoreRef 为对应 M 编号。dispute 仅争议平局时填具体位置和争议，其他 null。basis 列全部且仅列独立 S 问题的完整 id（含拆分后缀），不重复。无纳入项时 basis=[]。margin 为整数。仅根据这些空间事实与 WEIGH、M0–M5 逐项综合分析，不按数量机械扣分。不要把题目示意、IP、清晰度或提示词遵循作为优势。双方都差仍比较。只给这对视频一次相对推荐，reason 要分析相应档位的全部条件，不按视频分别打分。严格对照 X1–X3 与分差表，勿照抄不属于本题的事实。未提供时间不能猜。不要在卡片里输出评分或参考结论。""",
     ])
 
+
+PRE_VIEWPOINT_V2_HASH = 'f68c1106012b01bd6ddd2d1f515046c2b92d6f15f5391672afd138e7896da490'
+PRE_DISAPPEARANCE_V2_HASH = 'd4a48865161a9cd4808245d523525db84d900aff9eeed2caf080ba8141f9d46a'
+PRE_DEFAULT_V2_HASH = 'fe394c2683979914ee46642aa54907264636aa51ea159091d33e882a49809500'
+V1_PROMPT_HASH = '567ea15a790b379233c5bd9996aba9010a63725335cbee1211d45bfb05552427'
 
 # Previously signed reports remain readable under the same rulebook.
 SINGLE_ITEM_PROMPT_HASH = '142a5c4b101ef5d374a302127964f368aa5deda9ffb1524c4731aff0a138fcb0'

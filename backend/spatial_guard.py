@@ -112,7 +112,28 @@ def check_sources(cards, items):
     require(pos == len(items), 'D3 存在无来源或跨视频问题')
 
 
-def audit(videos, raw, eligible, refs):
+CONDITIONS = {'mainRelation': ('基本成立', '明显受损', '未说明'),
+              'extent': ('局部', '多处', '未说明')}
+
+
+def comparison_warnings(pair):
+    # Called only after the hard contract passes. Unknown evidence is not a contradiction.
+    if not pair or pair['margin'] < 4:
+        return []
+    better = pair['gsb'][0]
+    worse = 'B' if better == 'A' else 'A'
+    relation = pair['mainRelation']
+    issues = []
+    if relation[worse] == '基本成立':
+        issues.append(f'{worse} 侧主要空间关系基本成立')
+    if relation[better] == '明显受损':
+        issues.append(f'{better} 侧主要空间关系明显受损')
+    if pair['margin'] == 5 and pair['extent'][worse] == '局部':
+        issues.append(f'{worse} 侧影响仅为局部')
+    return [f"M{pair['margin']} 条件需复核 · {issue}" for issue in issues]
+
+
+def audit(videos, raw, eligible, refs, *, legacy=False):
     exact(raw, 'videos comparison')
     rows = raw['videos']
     require(isinstance(rows, list) and len(rows) == len(videos), 'D3 视频数不符')
@@ -142,7 +163,13 @@ def audit(videos, raw, eligible, refs):
         return
     if unresolved and pair is None:
         return
-    exact(pair, 'gsb margin scoreRef basis reason dispute')
+    fields = 'gsb margin scoreRef basis reason dispute'
+    exact(pair, fields if legacy else fields + ' ' + ' '.join(CONDITIONS))
+    if not legacy:
+        for name, choices in CONDITIONS.items():
+            exact(pair[name], 'A B')
+            for side, value in pair[name].items():
+                require(value in choices, f'WEIGH {name} 的 {side} 侧选项无效')
     g, m, basis = pair['gsb'], pair['margin'], pair['basis']
     scenario, allowed = allowed_scores(labels['A'], labels['B'])
     require(type(m) is int and isinstance(g, str) and m in allowed.get(g, ()),

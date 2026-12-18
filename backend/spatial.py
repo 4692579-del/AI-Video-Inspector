@@ -10,8 +10,10 @@ import time
 
 from spatial_reference import distill_reference
 from spatial_policy import load_policy, SHA256 as POLICY_HASH
-from spatial_rules import snapshot, PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH
-from spatial_guard import audit, require, exact, nonempty
+from spatial_rules import (PRE_DEFAULT_V2_HASH, PRE_VIEWPOINT_V2_HASH, PRE_DISAPPEARANCE_V2_HASH, V1_PROMPT_HASH, snapshot,
+                           PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH,
+                           PRE_LABEL_TIE_PROMPT_HASH)
+from spatial_guard import comparison_warnings, audit, require, exact, nonempty
 from decode import digest
 from extract import ensure_discrete_frames
 from providers import Control, Stopped, call_single_model, image_part, load_raw_config, send_https, text_part, thinking_levels
@@ -206,11 +208,11 @@ def seal(cache, req, report):
     return hmac.digest(key, body, 'sha256').hex()
 
 
-def check_output(videos, raw, refs, aliases=None):
+def check_output(videos, raw, refs, aliases=None, *, legacy=False):
     try:
         if aliases is not None:
             restore_ids(raw, aliases)
-        audit(videos, raw, pair_eligible(videos), refs)
+        audit(videos, raw, pair_eligible(videos), refs, legacy=legacy)
     except ValueError as exc:
         # Never use arbitrary words from model field names as rule identifiers.
         match = re.match(r'^(?:\w+ 第\d+条 · )?([A-Z]+\d*) ', str(exc))
@@ -222,7 +224,8 @@ def checked_report(cache, req, raw, meta, book, prompt_hash, aliases=None):
     videos = req['videos']
     check_output(videos, raw, book['refs'], aliases)
     require(snapshot()[2] == prompt_hash, '规则已变化，请重新生成')
-    report = dict(meta, decisions=raw, ruleVersion=book['version'], promptHash=prompt_hash,
+    report = dict(meta, decisions=raw, warnings=comparison_warnings(raw['comparison']),
+                  ruleVersion=book['version'], promptHash=prompt_hash,
                   missingUp=[v['id'] for v in videos if v['up']['original'] is None])
     return dict(report, seal=seal(cache, req, report))
 
@@ -230,15 +233,21 @@ def checked_report(cache, req, raw, meta, book, prompt_hash, aliases=None):
 def verify(cache, req, revise=False):
     videos, _ = prepare(req)
     book, _, ph = snapshot()
+    v2_hashes = (ph, PRE_DEFAULT_V2_HASH, PRE_VIEWPOINT_V2_HASH, PRE_DISAPPEARANCE_V2_HASH)
     report = req.get('report')
     require(isinstance(report, dict) and report.get('ruleVersion') == req.get('ruleVersion') == book['version']
-            and report.get('promptHash') in (ph, PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH),
+            and report.get('promptHash') in (*v2_hashes, V1_PROMPT_HASH, PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH),
             '规则或判定版本已过期，请重新生成')
     report = dict(report)
     tag = report.pop('seal', None)
     require(nonempty(tag) and tag.isascii() and hmac.compare_digest(tag, seal(cache, req, report)),
             '结果未经校验、已被修改或与当前输入不符')
-    check_output(videos, report['decisions'], book['refs'])
+    # Only a verified signature over a known older prompt permits the v1 shape.
+    legacy = report['promptHash'] not in v2_hashes
+    check_output(videos, report['decisions'], book['refs'], legacy=legacy)
+    if not legacy:
+        require(report.get('warnings') == comparison_warnings(report['decisions']['comparison']),
+                '比较条件提示与结果不符')
     if not revise:
         return dict(report, seal=tag)
     new = req.get('decisions')
@@ -274,7 +283,7 @@ def generate(cache, req, ctrl, transport=send_https):
     require(req.get('ruleVersion') == book['version'], '空间规则已更新或未加载，请刷新后重新生成')
     images = []
     trace = dict(protocol=fingerprint([book['pdfSha256'], book['sourceSha256'], POLICY_HASH, ph,
-                                       'spatial-guard-v1']), images=images, body=None)
+                                       'spatial-guard-v2']), images=images, body=None)
 
     def traced_send(model, body, timeout, control, ledger):
         trace.update(body=hashlib.sha256(body).hexdigest(), apiFormat=ledger['apiFormat'],

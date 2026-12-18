@@ -23,10 +23,14 @@ export function sourceCardId(item: Item) {
 }
 
 export interface Pair {
+  // Signed reports before v2 have no side assessments.
+  mainRelation?: Record<'A'|'B', '基本成立'|'明显受损'|'未说明'>
+  extent?: Record<'A'|'B', '局部'|'多处'|'未说明'>
   gsb: string; margin: number; scoreRef: string; basis: string[]; reason: string; dispute: string | null
 }
 export interface Decisions {videos: {id: string; items: Item[]}[]; comparison: Pair | null}
 export interface Report {
+  warnings?: string[]
   ruleVersion: string; promptHash: string; seal: string; edited?: boolean; missingUp: string[]
   fingerprints?: { facts: string; protocol: string; body: string | null; endpoint?: string
     apiFormat?: string; thinking?: string; images: {video:string; decodedFrame:number; png:string; jpeg:string}[] }

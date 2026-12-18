@@ -4,7 +4,7 @@ import { MSG_SCAN_PAGE, type PageSnapshot, type SyncedVideoMeta } from '../proto
 import { backendPost, extractFramesApi, fetchFullFrameApi, getSpatialConfig, LocalConnectionError, syncVideoToBackend } from '../transfer'
 import { discover, type Scene } from './discovery'
 import { sourceCardId, hasInput, addCard, autoTime, framePlan, fresh, payload, syncPrompts, needsModel, type Decisions, type Card, type Draft, type Evidence, type Offset, type Policy, type Report, type Video } from './state'
-import { button, editor, el, input, pendingReport, renderReport, type ReportSection, row, select } from './view'
+import { showConditions, button, editor, el, input, pendingReport, renderReport, type ReportSection, row, select } from './view'
 
 const MODE = 'avi_project:v1'
 const byId = (id: string) => document.getElementById(id)!
@@ -390,6 +390,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
               for (const v of entry.decisions.videos) {
                 history.append(el('p',v.id+' · '+(v.items.map(i=>i.ruleId+' '+i.observation).join('；') || '无')))
               }
+              showConditions(history,entry)
               if (p) history.append(el('p',p.reason))
             }
             const a=old.fingerprints,b=report.fingerprints

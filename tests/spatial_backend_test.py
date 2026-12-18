@@ -48,7 +48,8 @@ def response(videos):
                       duplicateOf=None, severity='清楚可见', impact='仅局部') for c in v['cards']]
         rows.append(dict(id=v['id'],items=items))
     basis = [i['id'] for r in rows for i in r['items']]
-    pair = dict(gsb='相当', margin=0, scoreRef='M0', basis=basis, reason='两侧空间表现相当', dispute=None)
+    pair = dict(mainRelation=dict(A='未说明',B='未说明'),extent=dict(A='未说明',B='未说明'),
+                gsb='相当', margin=0, scoreRef='M0', basis=basis, reason='两侧空间表现相当', dispute=None)
     if len(rows)==2 and bool(rows[0]['items']) != bool(rows[1]['items']):
         pair.update(gsb=next(row['id'] for row in rows if not row['items'])+'好',margin=1,scoreRef='M1')
     return dict(videos=rows, comparison=pair if spatial.pair_eligible(videos) else None)
@@ -211,6 +212,8 @@ class Spatial(unittest.TestCase):
         self.assertEqual(len(report['decisions']['comparison']['basis']),2)
         report.pop('seal')
         report['promptHash'] = spatial.MULTI_ITEM_PROMPT_HASH
+        report.pop('warnings')
+        for key in ('mainRelation','extent'): report['decisions']['comparison'].pop(key)
         report['seal'] = spatial.seal(self.root,self.req,report)
         self.assertEqual(spatial.verify(self.root,dict(self.req,report=report)),report)
 
@@ -478,7 +481,9 @@ class Spatial(unittest.TestCase):
             old = dict(report, promptHash=spatial.PRE_LABEL_TIE_PROMPT_HASH)
             old.pop('seal')
             for decisions in (raw, bad):
-                old['decisions'] = decisions
+                old.pop('warnings',None)
+                old['decisions'] = deepcopy(decisions)
+                for key in ('mainRelation','extent'): old['decisions']['comparison'].pop(key)
                 signed = dict(old,seal=spatial.seal(self.root,self.req,old))
                 req = dict(self.req,report=signed)
                 if decisions is raw:
@@ -506,6 +511,73 @@ class Spatial(unittest.TestCase):
                 _, scores = spatial_policy.allowed_scores(a+a, b[::-1])
                 self.assertEqual(scores, {g: [0] if g=='相当' else [1,2,3,4,5] for g in expected})
 
+    def test_checked_empty_side_prompt_and_previous_v2(self):
+        for phrase in ('checked: true', '没有任何纳入计分的空间问题', '空侧或全部记录归入 E01–E05',
+                       'mainRelation 统一填“基本成立”', '画面看不清或无法判断，则填“未说明”',
+                       'extent 仍按实际证据填写，不得编造'):
+            self.assertIn(phrase, PREFIX)
+        old_hash = spatial.PRE_DEFAULT_V2_HASH
+        self.assertNotEqual(old_hash, PH)
+        # A prompt convention must not rewrite signed assessments or become a hard gate.
+        report = self.generate()
+        self.assertEqual(report['decisions']['comparison']['mainRelation']['A'], '未说明')
+        report.pop('seal')
+        report['promptHash'] = old_hash
+        signed = dict(report, seal=spatial.seal(self.root, self.req, report))
+        self.assertEqual(spatial.verify(self.root, dict(self.req, report=signed)), signed)
+        del report['decisions']['comparison']['extent']
+        invalid = dict(report, seal=spatial.seal(self.root, self.req, report))
+        with self.assertRaises(ValueError):
+            spatial.verify(self.root, dict(self.req, report=invalid))
+
+    def test_v2_contract(self):
+        item, pair = [json.loads(line) for line in PREFIX.splitlines() if line.startswith('{')]
+        self.assertEqual(list(item['videos'][0]['items'][0]),'id observation analysis reason contrast ruleId refs confirm duplicateOf upQuote upEffect severity impact description'.split())
+        self.assertEqual(list(pair),'basis mainRelation extent dispute reason gsb margin scoreRef'.split())
+        problem(self.vs[0])
+        raw=response(self.vs)
+        p=raw['comparison']
+        raw['comparison']=dict(reversed(list(p.items())))
+        self.audit(raw)
+        for key in ('mainRelation','extent'):
+            for invalid in (None,[],{},dict(A='未说明'),dict(A='未说明',B='未说明',C='未说明'),
+                            dict(A='严重',B='未说明'),dict(A='未说明',B=None)):
+                with patch.dict(raw['comparison'],{key:invalid}),self.assertRaises(ValueError): self.audit(raw)
+            with patch.dict(raw['comparison']),self.assertRaises(ValueError):
+                del raw['comparison'][key]
+                self.audit(raw)
+
+    def test_v2_legacy_and_warnings(self):
+        problem(self.vs[0])
+        raw=response(self.vs)
+        p=raw['comparison']
+        p.update(margin=5,scoreRef='M5')
+        def signed():
+            return spatial.checked_report(self.root,self.req,deepcopy(raw),{},BOOK,PH)
+        self.assertEqual(signed()['warnings'],[])
+        p['mainRelation']['A']='基本成立'
+        p['extent']['A']='局部'
+        report=signed()
+        self.assertEqual(len(report['warnings']),2)
+        self.assertEqual(spatial.verify(self.root,dict(self.req,report=report)),report)
+        with patch.dict(report,warnings=[]),self.assertRaises(ValueError):
+            spatial.verify(self.root,dict(self.req,report=report))
+        p.update(margin=4,scoreRef='M4')
+        self.assertEqual(len(signed()['warnings']),1)
+        p.update(margin=3,scoreRef='M3')
+        self.assertEqual(signed()['warnings'],[])
+        legacy=deepcopy(report)
+        for k in ('seal','warnings'): legacy.pop(k)
+        for k in ('mainRelation','extent'): legacy['decisions']['comparison'].pop(k)
+        legacy['promptHash']=spatial.V1_PROMPT_HASH
+        legacy['seal']=spatial.seal(self.root,self.req,legacy)
+        req=dict(self.req,report=legacy)
+        self.assertEqual(spatial.verify(self.root,req),legacy)
+        with self.assertRaises(ValueError): self.audit(legacy['decisions'])
+        review=json.dumps([legacy['seal'],raw],ensure_ascii=False,separators=(',',':')).encode()
+        revised=spatial.verify(self.root,dict(req,decisions=raw,reviewedComparison=hashlib.sha256(review).hexdigest()),True)
+        self.assertEqual((revised['promptHash'],revised['warnings']),(PH,[]))
+
     def test_complete_whitelist(self):
         for left,right,allowed in [('', '', 'T'), ('','12','A'), ('12','','B'),
                                    ('12','211','T'),('11','2','ABT'), ('12','2','AB'),
@@ -529,9 +601,86 @@ class Spatial(unittest.TestCase):
         for a,b in [(['无','S01'],[]),([],['S02','无'])]:
             with self.assertRaises(ValueError): spatial_policy.allowed_scores(a,b)
 
+    def test_disappearance_policy_and_root_priority(self):
+        from spatial_baseline import CASES, grade, summarize
+        policy = spatial_policy.load_policy()
+        ninth = policy['cases'][8]
+        self.assertEqual(ninth['ref'], 'S03/S02')
+        self.assertEqual(ninth['title'], '无故消失按是否有生命区分归类（S03 / S02）')
+        self.assertIn(ninth['title']+' '+ninth['text'], PREFIX)
+        self.assertIn('仅适用于镜头内已排除合理遮挡、出画、切镜等解释的无故消失', ninth['text'])
+        self.assertIn('不扩展到出现、复制、跳位等其他现象', ninth['text'])
+        for subjects, code in [('有生命的主体（如人物、动物）', 'S03'),
+                               ('无生命的物体、道具或场景元素（如杯子、背包、家具）', 'S02')]:
+            self.assertIn(subjects+'无故消失归 '+code, ninth['text'])
+        self.assertIn('优先遵循第 3 条同根原则', ninth['text'])
+        self.assertIn('仅选 S05，不另标 S03 或 S02', ninth['text'])
+        self.assertIn('仅选 S05', policy['cases'][2]['text'])
+        a3 = next(c for c in CASES if c['id']=='A3')
+        problem(self.vs[0], a3['a'][0])
+        raw = alias(response(self.vs))
+        item = raw['videos'][0]['items'][0]
+        item.update(ruleId='S05', refs=['S05','ROOT'])
+        def accepted():
+            return grade(a3,dict(summarize(raw),valid=True))['passed']
+        self.assertTrue(accepted())
+        for extra in ('S02','S03'):
+            raw['videos'][0]['items']=[item,dict(item,id='c1.2',ruleId=extra,refs=[extra])]
+            self.assertFalse(accepted())
+
+    def test_disappearance_examples(self):
+        # Exercise the prompt sent to the provider and the expected-label oracle,
+        # without pretending that the local guard can classify natural language.
+        from spatial_baseline import grade, summarize
+        card = problem(self.vs[0])
+        for subject, expected in [('人物','S03'),('动物','S03'),('杯子','S02'),('背包','S02'),('家具','S02')]:
+            with self.subTest(subject=subject):
+                card['description'] = f'同一连续镜头无遮挡、未出画、未切镜，{subject}无故消失。'
+                case = dict(accept=[[expected],[]],gsb=['B好'],margin=[1,2,3,4,5])
+                raw = alias(response(self.vs))
+                item = raw['videos'][0]['items'][0]
+                for code in ('S02','S03'):
+                    item.update(ruleId=code,refs=[code])
+                    self.assertEqual(grade(case,dict(summarize(raw),valid=True))['passed'],code==expected)
+                item.update(ruleId=expected,refs=[expected],description=card['description'])
+                def transport(model, body, *args):
+                    prompt=json.loads(body)['instructions']
+                    self.assertIn(spatial_policy.load_policy()['cases'][8]['text'],prompt)
+                    self.assertIn(card['description'],body.decode())
+                    return 200,json.dumps(dict(output_text=json.dumps(raw))).encode()
+                result=spatial.generate(self.root,self.req,Control(),transport)
+                self.assertEqual(result['decisions']['videos'][0]['items'][0]['ruleId'],expected)
+
+    def test_viewpoint_and_physical_orientation(self):
+        import spatial_baseline as baseline
+        rule = spatial_policy.load_policy()['cases'][9]
+        self.assertEqual(rule['ref'], 'S04/S02')
+        self.assertIn(rule['title']+' '+rule['text'], PREFIX)
+        for part in ('2D 画面','自身固定部位','真实环境参照物','同一连续情境',
+                     '不得援引“反打镜头左右互换”或“硬切换场”排除','翻转 180°','归 S04','可归 S02'):
+            self.assertIn(part, rule['text'])
+        case = baseline.VIEWPOINT
+        self.assertIn('顶部朝向井内、底部朝向地面', case['a'][0])
+        self.assertIn('顶部变成朝向地面、底部朝向井内', case['a'][0])
+        for code in ('S04','E01','E02','E03','S02'):
+            row = dict(valid=True, labels=[[code],[]], gsb='B好', margin=2)
+            self.assertEqual(baseline.grade(case,row)['classOK'], code=='S04')
+        cfg = baseline.providers.load_raw_config(spatial=True)
+        with patch.object(baseline.providers,'dump'):
+            baseline.preflight([case],cfg,baseline.SOL,1)
+
+    def test_previous_supplement_prompt_signatures(self):
+        report = self.generate()
+        report.pop('seal')
+        for old_hash in (spatial.PRE_DISAPPEARANCE_V2_HASH, spatial.PRE_VIEWPOINT_V2_HASH):
+            self.assertNotEqual(PH, old_hash)
+            report['promptHash'] = old_hash
+            signed = dict(report,seal=spatial.seal(self.root,self.req,report))
+            self.assertEqual(spatial.verify(self.root,dict(self.req,report=signed)), signed)
+
     def test_supplement_and_fingerprints(self):
         policy=spatial_policy.load_policy()
-        self.assertEqual(len(policy['cases']),8)
+        self.assertEqual(len(policy['cases']),10)
         for c in policy['cases']: self.assertIn(c['text'],PREFIX)
         for row in policy['matrix'].values():
             self.assertIn(row['when']+'：仅允许 '+' 或 '.join(
@@ -562,7 +711,7 @@ class Spatial(unittest.TestCase):
         path=self.root/'supplement.json'
         with patch.object(spatial_policy,'SOURCE',path):
             with self.assertRaisesRegex(ValueError,'补充规则'): self.generate()
-            policy['cases'][0]['text']='改写'
+            policy['cases'][9]['text']='改写'
             path.write_text(json.dumps(policy),encoding='utf8')
             with self.assertRaisesRegex(ValueError,'补充规则'): spatial.snapshot(force=True)
             with self.assertRaisesRegex(ValueError,'补充规则'): spatial.verify(self.root,dict(self.req,report=first))
@@ -766,7 +915,8 @@ class Spatial(unittest.TestCase):
                 aliases={f'c{n}':c['id'] for n,c in enumerate((c for v in vs for c in v['cards']),1)}
                 raw=spatial.restore_ids(deepcopy(r['answer']),aliases)
                 req=dict(self.req,videos=vs)
-                report=spatial.checked_report(self.root,req,raw,{},BOOK,PH)
+                report=dict(decisions=raw,ruleVersion=BOOK['version'],promptHash=saved['promptHash'])
+                report['seal']=spatial.seal(self.root,req,report)
                 self.assertEqual(spatial.verify(self.root,dict(req,report=report))['decisions'],raw)
                 p=raw['comparison']
                 if group>=3 and PAIRS[group-3][1]:

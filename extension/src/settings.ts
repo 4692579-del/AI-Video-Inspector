@@ -548,7 +548,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
         standards: { '条款': ref.quote + example } }
     })
     book.supplement.cases.forEach((c,i)=>categories.push({ id: '补充'+(i+1), dimension: '',
-      subtype: '项目补充 · '+c.ref, allowedSeverities: ['案例'], standards: { '案例': c.text } }))
+      subtype: c.title ?? ('项目补充 · '+c.ref), allowedSeverities: ['案例'], standards: { '案例': c.text } }))
     categories.push({ id: '人工', dimension: '', subtype: '人工核对项与案例',
       allowedSeverities: ['说明'], standards: { '说明': [...book.manual,
         ...book.cases.map(c => c.location + ' · PDF 第' + c.page + '页 · ' + c.purpose)].join('\n') } })

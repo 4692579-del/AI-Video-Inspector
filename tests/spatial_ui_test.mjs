@@ -150,12 +150,15 @@ function harness(book) {
         decisions.comparison.basis.splice(0,1,id+'.1',id+'.2')
       }
       if (req.videos.some(v=>v.cards.length)) await new Promise(r=>resolveAI=r)
-      return reply({requestId:req.requestId,report:{decisions,ruleVersion:book.version,promptHash:'hash',seal:'validated',missingUp:[],
+      const v2=requests.length>1 && first
+      if (v2) Object.assign(decisions.comparison,{mainRelation:{A:'基本成立',B:'基本成立'},extent:{A:'多处',B:'未说明'},margin:4,scoreRef:'M4'})
+      return reply({requestId:req.requestId,report:{decisions,...(v2?{warnings:['M4 条件需复核 · A 侧主要空间关系基本成立']}:{}),ruleVersion:book.version,promptHash:'hash',seal:'validated',missingUp:[],
         modelLabel:'mock',attempts:1,costYuan:0.00177,elapsedSeconds:4,usage:{total_tokens:2056,cached_tokens:0}}})
     }
     if(path==='/spatial/verify') return reply(!rejectVerify && req.report.seal==='validated'?req.report:{error:'invalid seal'})
     if(path==='/spatial/revise') {
       if(req.decisions.comparison) {
+        assert(req.decisions.comparison.mainRelation.A==='明显受损' && req.decisions.comparison.extent.B==='未说明','manual evidence')
         const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([req.report.seal,req.decisions])))
         assert(req.reviewedComparison===Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''),'review mismatch')
       }
@@ -275,6 +278,12 @@ function harness(book) {
       await settingsTab('rules')
       assert(q('#settingsContent').textContent.includes(book.refs.S02.quote) && !q('#settingsContent').textContent.includes('R2V'),'spatial rule book')
       assert(book.supplement.cases.every(c=>q('#settingsContent').textContent.includes(c.text)),'all supplements visible')
+      const tenth = qa('#settingsContent .rule-item').find(item=>item.querySelector('.rule-id-badge')?.textContent==='补充10')
+      assert(tenth?.querySelector('summary').textContent.includes('禁止滥用反打/切镜排除') &&
+        tenth.querySelector('.rule-detail').textContent.includes(book.supplement.cases[9].text),'viewpoint title and body')
+      const ninth = qa('#settingsContent .rule-item').find(item=>item.querySelector('.rule-id-badge')?.textContent==='补充9')
+      assert(ninth?.querySelector('summary').textContent.includes('无故消失按是否有生命区分归类（S03 / S02）') &&
+        ninth.querySelector('.rule-detail').textContent.includes(book.supplement.cases[8].text),'disappearance title and body')
       const switches = () => qa('#settingsContent > :first-child [role=switch]')
       assert(switches().map(s=>s.checked).join() === 'true,false,false','default evidence visibility')
       if (location.hash==='#rules') return
@@ -440,6 +449,7 @@ function harness(book) {
       await tick()
       assert(q('.pe-results') && !q('#peFooter input'),'restored')
       assert(q('#peFooter .run-feedback').textContent.includes('mock · 4.0s · 2,056 tok · ¥0.00177') && !q('#peFooter .is-stopping'),'completed metrics')
+      assert(q('.pe-results').textContent.includes('旧版报告未记录'),'legacy report')
       assert(q('.pe-verdict').textContent==='B好' && !q('[aria-label="Margin"]'),'no unchecked score controls')
       checkOverview('idle','已判定')
       const titles = qa('.pe-overview .detect-card-title')
@@ -514,6 +524,7 @@ function harness(book) {
       assert(!q('.pe-verdict') && !q('.pe-results button[title="复制"]'),'withhold old score')
       assert(qa('[aria-label="GSB"] option').map(o=>o.value).join()===',A好,B好','distinct multi labels forbid tie')
       type('[aria-label="GSB"]','B好','change')
+      type('[aria-label="A 主要空间关系"]','明显受损','change')
       type('[aria-label="Margin"]','2','change')
       type('[aria-label="重新填写比较依据"]','A 另有穿墙问题')
       button('校验并保存修订')
@@ -579,7 +590,7 @@ function harness(book) {
       await tick()
       button('对比上次判定')
       await tick()
-      assert(q('.pe-history').textContent.includes('人工修订') && q('.pe-history').textContent.includes('B好 / 2'),'compare verified reports')
+      assert(q('.pe-history').textContent.includes('人工修订') && q('.pe-history').textContent.includes('B好 / 4') && q('.pe-history').textContent.includes('M4 条件需复核') && q('.pe-history').textContent.includes('影响范围 多处'),'compare verified reports')
       assert(prompts===0,'no authorization prompt on return')
       assert(calls.includes('/spatial/stop') && !calls.includes('/ai/stop') && !q('[aria-label="GSB"]'),'stop')
       generate()

@@ -1,6 +1,6 @@
 import { comparisonOptions, included } from './policy'
 import bundled from '../../../rules/spatial.json'
-import { sourceCardId, type Draft, type Decisions, type Pair } from './state'
+import { sourceCardId, type Draft, type Decisions, type Pair, type Report } from './state'
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const node = document.createElement(tag)
@@ -105,6 +105,17 @@ export function pendingReport(d?: Draft, running = false) {
   return box
 }
 
+export function showConditions(container: HTMLElement, report: Report) {
+  const p = report.decisions.comparison
+  if (!p) return
+  if (p.mainRelation && p.extent) {
+    for (const side of ['A','B'] as const) {
+      container.append(el('small',side+' · 主要空间关系 '+p.mainRelation[side]+' · 影响范围 '+p.extent[side]))
+    }
+  } else container.append(el('small','旧版报告未记录双方比较条件'))
+  for (const warning of report.warnings ?? []) container.append(el('p',warning,'pe-notice'))
+}
+
 export function renderReport(d: Draft, book: Book, copy: (s:string) => Promise<boolean>,
                              edit:()=>void) {
   const r = d.report!
@@ -133,6 +144,7 @@ export function renderReport(d: Draft, book: Book, copy: (s:string) => Promise<b
   if (p) {
     if (videos.some(v=>v.items.some(i=>i.ruleId==='Q01'))) box.append(el('b','有待确认事项 · 请复核对比较的影响','pe-notice'))
     box.append(markGenerated(el('b','比较依据','pe-comparison-title')),el('span',p.reason))
+    showConditions(box,r)
     if (p.dispute) box.append(el('span','争议位置　'+p.dispute))
     const sources=optionalEvidence(book,['D1','D2','PAIR','WEIGH',p.scoreRef,...(p.dispute?['DISPUTE']:[])],'comparison')
     const basis=videos.flatMap(v=>v.items.flatMap((i,n)=>p.basis.includes(i.id)?[v.id+' · 问题 '+(n+1)]:[]))
@@ -213,7 +225,9 @@ export function editor(d:Draft, data:Decisions, apply:()=>void, cancel:()=>void)
     data.comparison=null
     pairBox.replaceChildren()
     if(!eligible || data.videos.some(v=>v.items.some(i=>i.ruleId==='Q02'))) return
-    const p:Pair={gsb:'',margin:-1,scoreRef:'',reason:'',basis:[],dispute:null}
+    const mainRelation: NonNullable<Pair['mainRelation']>={A:'未说明',B:'未说明'}
+    const extent: NonNullable<Pair['extent']>={A:'未说明',B:'未说明'}
+    const p:Pair={mainRelation,extent,gsb:'',margin:-1,scoreRef:'',reason:'',basis:[],dispute:null}
     const pending=data.videos.some(v=>v.items.some(i=>i.ruleId==='Q01'))
     const options=comparisonOptions(data)
     const margin=select('Margin',[],'',s=>{
@@ -229,6 +243,11 @@ export function editor(d:Draft, data:Decisions, apply:()=>void, cancel:()=>void)
     resetMargin('')
     pairBox.append(el('small',options.when+'，可选 '+options.allow.join('、'),'pe-notice'),
       el('b',pending?'请核对未决项的影响，可暂缓比较':'重新确认 A/B 相对比较'),
+      ...(['A','B'] as const).map(side=>row(el('small',side),
+        select(side+' 主要空间关系',[['未说明','关系未说明'],['基本成立','基本成立'],['明显受损','明显受损']],
+          mainRelation[side],s=>{mainRelation[side]=s as typeof mainRelation.A}),
+        select(side+' 影响范围',[['未说明','范围未说明'],['局部','局部'],['多处','多处']],
+          extent[side],s=>{extent[side]=s as typeof extent.A}))),
       row(select('GSB',[['','待确认'],...options.allow.map((g):[string,string]=>[g,g])],'',s=>{
         p.gsb=s
         data.comparison=s?p:null

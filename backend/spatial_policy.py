@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / 'rules/spatial_supplement.json'
-SHA256 = 'f49fd11e34123fa9d117f724a1a897f1f71c1c40e9a648c558b25ee706bfe714'
+SHA256 = '317ad4f738b3ec263ed3f78042ba553d133275fd3c2a7d6eab8bf9a0e1c3731b'
 
 
 def load_policy():
@@ -40,7 +40,7 @@ def allowed_scores(a, b):
 def policy_prompt(policy):
     return '\n'.join([
         f"【项目补充案例 {policy['version']} · {SHA256}】与正式条款一并适用，refs 仍只填写正式索引。",
-        *(f"{case['ref']} {case['text']}" for case in policy['cases']),
+        *(f"{case.get('title', case['ref'])} {case['text']}" for case in policy['cases']),
         '【比较四项唯一白名单】输出 comparison 时，按视频分别取独立 S01–S05 标签集合，去重且忽略顺序。空集合表示无，无不得与其他标签并存，不输出无作为 ruleId。不得为选优或平局更改标签。争议也只能在白名单内比较。',
         *(f"{row['when']}：仅允许 " + ' 或 '.join(
             g + ' + ' + '/'.join(map(str, policy['margins'][g])) for g in row['allow'])
