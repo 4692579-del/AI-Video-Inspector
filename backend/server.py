@@ -185,6 +185,10 @@ class VideoIndexJob:
 
 
 def dispatch(action: str, headers, data: bytes):
+    if action == '/spatial/config/get':
+        return public_config_view(spatial=True)
+    if action == '/spatial/config/save':
+        return save_config(json.loads(data), spatial=True)
     if action.startswith('/spatial/'):
         return dispatch_spatial(CACHE, action, json.loads(data or b'{}'))
 
@@ -366,8 +370,10 @@ def dispatch(action: str, headers, data: bytes):
     if action == '/stats/get':
         req = json.loads(data) if data else {}
         date_filter = str(req.get('date') or '').strip() or None if isinstance(req, dict) else None
-        cfg = load_raw_config()
-        return summarize_ledger(CACHE / 'ledger', cfg, date_filter=date_filter)
+        project = req.get('project', 'quality')
+        cfg = load_raw_config(spatial=project == 'spatial')
+        stats = summarize_ledger(CACHE / 'ledger', cfg, date_filter=date_filter, project=project)
+        return dict(stats, project=project)
 
     raise ValueError('未知请求路径: ' + action)
 

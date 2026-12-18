@@ -6,3 +6,4 @@ extension/dist/
 !.env.example
 .avi-cache/
 __pycache__/
+backend/ai_config.spatial.json*

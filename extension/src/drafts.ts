@@ -215,7 +215,7 @@ export interface ResolveOutputOptions {
 
 export function resolveEightOutputFields(
   ctx: PageContext | undefined,
-  draft: QuestionDraft,
+  draft: Pick<QuestionDraft, 'overrides' | 'cards' | 'audioInspection'>,
   options: ResolveOutputOptions = {},
 ): EightOutputFields {
   const ov = draft.overrides

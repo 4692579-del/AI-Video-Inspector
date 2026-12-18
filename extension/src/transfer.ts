@@ -5,6 +5,7 @@ const LOCAL_API = 'http://127.0.0.1:4177'
 const CHUNK_SIZE = 1024 * 1024
 
 export class ApiError extends Error {}
+export class LocalConnectionError extends ApiError {}
 
 async function sha256Hex(data: ArrayBuffer): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
@@ -42,7 +43,7 @@ export async function backendPost<T = any>(
     if (combinedSignal.aborted || (err instanceof DOMException && err.name === 'TimeoutError')) {
       throw new ApiError('模型响应超时，请稍后重试或切换其他模型')
     }
-    throw new ApiError('无法连接本地服务 (127.0.0.1:4177)，请确认已启动 python -B backend/server.py')
+    throw new LocalConnectionError('无法连接本地服务 (127.0.0.1:4177)，请确认已启动 python -B backend/server.py')
   }
   if (!res.ok) {
     throw new ApiError('本地服务响应异常 (HTTP ' + res.status + ')')
@@ -134,8 +135,8 @@ export function syncVideoToBackend(
       ? [parsed.origin, parsed.pathname, first.tag, first.size]
       : [parsed.origin, parsed.pathname, first.size, await sha256Hex(first.data.slice(0, Math.min(1024, first.data.byteLength)))]
     // Spatial sources can differ solely by query, even with identical MP4 headers.
-    const seed = binding ? ['spatial', binding, ...identitySeed] : identitySeed
-    const key = await sha256Hex(new TextEncoder().encode(JSON.stringify(seed)).buffer)
+    const seed = await sha256Hex(new TextEncoder().encode(JSON.stringify(identitySeed)).buffer)
+    const key = binding ? await sha256Hex(new TextEncoder().encode(binding + ':' + seed).buffer) : seed
 
     let state = await backendPost<any>('/begin', { key, size: first.size, role: bRole })
     const jobId = state.id
@@ -215,6 +216,7 @@ export function syncVideoToBackend(
       duration: state.duration,
       totalFrames: state.frames,
       timestamps,
+        ...(binding ? { seed } : {}),
       cached: Boolean(state.cached),
     }
   })()
@@ -308,5 +310,32 @@ export const getConfigApi = () => backendPost<any>('/config/get')
 export const saveConfigApi = (update: object) => backendPost<any>('/config/save', update)
 export const getRulesApi = () => backendPost<any>('/rules/get')
 export const rebuildRulesApi = () => backendPost<any>('/rules/rebuild', {}, {}, undefined, 45000)
-export const getStatsApi = (date?: string) => backendPost<any>('/stats/get', date ? { date } : {})
+export const getStatsApi = async (project: 'quality' | 'spatial', date?: string) => {
+  const stats = await backendPost<any>('/stats/get', { project, date })
+  if (stats.project !== project) throw Error('请重启新版后端，以分开统计两个板块的费用')
+  return stats
+}
+
+export const saveSpatialConfig = (update: object) => backendPost<any>('/spatial/config/save', update)
+
+let migration: Promise<any> | undefined
+export function getSpatialConfig(): Promise<any> {
+  if (migration) return migration
+  migration = (async () => {
+    const key = 'avi_pe_rm:policy:v1'
+    const [cfg, saved] = await Promise.all([backendPost<any>('/spatial/config/get'), chrome.storage.local.get(key)])
+    const old = saved[key]
+    if (!old) return cfg
+    const thinkingLevels = Object.fromEntries(Object.entries(old.levels || {}).filter(([id,level]) =>
+      cfg.models[id]?.thinkingLevels.includes(level)))
+    const migrated = await saveSpatialConfig({
+      migrateLegacy: true,
+      activeModel: cfg.models[old.model] ? old.model : cfg.activeModel,
+      timeout: old.timeout, maxRetries: old.maxRetries, thinkingLevels,
+    })
+    await chrome.storage.local.remove(key)
+    return migrated
+  })().finally(() => { migration = undefined })
+  return migration
+}
 export const pingBackend = () => backendPost<{ ok: boolean }>('/ping', {}, {}, undefined, 4000)

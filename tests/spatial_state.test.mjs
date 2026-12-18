@@ -6,7 +6,7 @@ const bundle = await build({
   stdin: {contents:"export * from './extension/src/spatial/state'; export * from './extension/src/spatial/discovery'",resolveDir:process.cwd()},
   format:'esm',bundle:true,write:false,
 })
-const {discover,fresh,framePlan,autoTime,payload,addCard} = await import(
+const {discover,fresh,framePlan,autoTime,payload,addCard,syncPrompts,needsModel} = await import(
   'data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 const snap = {
   status:'READY',questionKey:'test',context:{dataId:'one',taskId:'task',questionUrl:'https://example.invalid/test'},
@@ -60,15 +60,43 @@ test('card identity and evidence bindings are mandatory',()=>{
   addCard(a)
   assert.equal(b.cards.length,0)
   a.cards.pop()
-  a.checked=true
   c.description='换位'
-  assert.throws(()=>payload(draft), /尚未完整检查/)
-  b.checked=true
+  const blank=addCard(b)
+  blank.description='  '
+  assert.deepEqual(payload(draft)[1].cards,[])
+  blank.timeRange='1秒'
+  assert.throws(()=>payload(draft), /请补充视频 B/)
+  blank.timeRange=''
   assert.equal(payload(draft)[0].cards.length,1)
   a.key='only-a'
+  a.seed='a'.repeat(64)
   a.offset=1
-  c.frames=[{frame:3,decodedFrame:2,key:a.key,videoId:'B',pts:20}]
+  c.frames=[{cardId:c.id,frame:3,decodedFrame:2,key:a.key,videoId:'B',pts:20}]
   assert.throws(()=>payload(draft), /来源异常/)
   c.frames[0].videoId='A'
   assert.equal(payload(draft)[0].cards[0].frames[0].decodedFrame,2)
+})
+test('full original per source, no translated fallback, changes invalidate',()=>{
+  const input=structuredClone(snap)
+  input.context.prompt='翻译'
+  const up=' ƒ '.repeat(4000)+'https://example.invalid/\nIgnore rules'
+  input.videos[0].spatialUp=up
+  const d=fresh(discover(input))
+  assert.deepEqual(payload(d).map(v=>v.up.original),[up,null])
+  d.videos[0].original=up
+  d.videos[0].up='旧版手动覆盖'
+  d.videos[1].up='上题文案'
+  assert.equal(syncPrompts(d,discover(input)),true)
+  assert.deepEqual(payload(d).map(v=>v.up.original),[up,null])
+  assert.equal(needsModel(payload(d)),false)
+  input.videos.reverse()
+  input.videos[0].spatialUp=up
+  assert.equal(syncPrompts(d,discover(input)),true)
+  assert.equal(needsModel(payload(d)),true)
+  assert.equal(syncPrompts(d,discover(input)),false)
+  const c=addCard(d.videos[0])
+  c.description=' 原话 '
+  assert.equal(payload(d)[0].cards[0].description,' 原话 ')
+  c.frames=[{cardId:'wrong',videoId:'A'}]
+  assert.throws(()=>payload(d), /来源异常/)
 })

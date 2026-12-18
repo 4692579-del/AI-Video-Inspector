@@ -19,7 +19,7 @@ if (!scope.aviWorkbenchReady) {
       snap.context?.questionUrl,
       snap.context?.totalQuestions,
       snap.context?.inspector,
-      snap.videos?.map(v => [v.src, v.uiFrame, v.uiTotalFrames, v.uiFps, v.paused, v.readyState]),
+      snap.videos?.map(v => [v.src, v.uiFrame, v.uiTotalFrames, v.uiFps, v.paused, v.readyState, v.spatialUp]),
     ])
     if (!force && sig === lastSignature) return
     lastSignature = sig

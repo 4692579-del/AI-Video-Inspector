@@ -68,6 +68,22 @@ export interface GptThinkingSliderController {
   isDragging: () => boolean
 }
 
+function addMaxParticles(fill: HTMLElement) {
+  // Stagger the drift cycles so neither the clusters nor their brightness move in lockstep.
+  const positions = [3, 9, 14, 22, 28, 35, 41, 47, 51, 55, 58, 62, 65, 67, 71, 73, 77, 81, 88, 94]
+  positions.forEach((x, i) => {
+    const particle = document.createElement('span')
+    particle.className = 'gpt-thinking-particle'
+    particle.style.left = x + '%'
+    particle.style.top = (28 + (i * 29) % 45) + '%'
+    particle.style.setProperty('--size', (1 + (i * 7) % 5 * 0.45) + 'px')
+    particle.style.setProperty('--drift', (i % 2 ? -1 : 1) * (4 + i % 6) + 'px')
+    particle.style.animationDuration = (5 + (i * 13) % 9 * 0.6) + 's'
+    particle.style.animationDelay = -(i * 2.37) + 's'
+    fill.append(particle)
+  })
+}
+
 export function createGptThinkingSlider(options: {
   onChange: (level: string) => void
 }): GptThinkingSliderController {
@@ -93,6 +109,7 @@ export function createGptThinkingSlider(options: {
 
   const fillEl = document.createElement('div')
   fillEl.className = 'gpt-thinking-fill'
+  fillEl.setAttribute('aria-hidden', 'true')
 
   const dotsEl = document.createElement('div')
   dotsEl.className = 'gpt-thinking-dots'
@@ -134,6 +151,7 @@ export function createGptThinkingSlider(options: {
     sliderEl.setAttribute('aria-valuenow', String(previewIndex))
     sliderEl.setAttribute('aria-valuetext', label)
     sliderEl.dataset.level = levels[previewIndex] || ''
+    if (levels[previewIndex] === 'max' && !fillEl.childElementCount) addMaxParticles(fillEl)
     for (let i = 0; i < dotNodes.length; i += 1) {
       const dotPos = levels.length > 1 ? i / (levels.length - 1) : 0
       dotNodes[i].classList.toggle('is-passed', dotPos < clamped - 0.001)

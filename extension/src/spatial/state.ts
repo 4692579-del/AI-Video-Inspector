@@ -1,36 +1,49 @@
 import { calibrateFrameOffset, parseDiscreteFrameInput } from '../drafts'
-import type { SupportingFrame, SyncedVideoMeta } from '../protocol'
+import type { OutputFieldOverrides, SupportingFrame, SyncedVideoMeta } from '../protocol'
 import type { Player, Scene } from './discovery'
 
 export type Offset = 0 | 1
-export interface Evidence extends SupportingFrame { key: string; videoId: string }
+export interface Evidence extends SupportingFrame { key: string; videoId: string; cardId: string }
 export interface Card {
   id: string; description: string; timeRange: string; manual: boolean; input: string
   frames: Evidence[]; collapsed: boolean
 }
 export interface Video {
-  source: string; id: string; checked: boolean; cards: Card[]
-  key?: string; offset?: Offset; override?: Offset
+  source: string; id: string; cards: Card[]
+  seed?: string; up?: string; key?: string; offset?: Offset; override?: Offset
 }
 export interface Item {
-  id: string; status: '纳入评价' | '不纳入评价' | '待确认'
-  label: string | null; description: string; reason: string; observation: string
+  id: string; observation: string; description: string; ruleId: string
+  analysis: string; reason: string; contrast: string; refs: string[]
+  upQuote: string | null; upEffect: string | null; confirm: string | null
+  duplicateOf: string | null; severity: string | null; impact: string | null
 }
+export function sourceCardId(item: Item) {
+  return item.id.split('.', 1)[0]
+}
+
+export interface Pair {
+  gsb: string; margin: number; scoreRef: string; basis: string[]; reason: string; dispute: string | null
+}
+export interface Decisions {videos: {id: string; items: Item[]}[]; comparison: Pair | null}
 export interface Report {
-  result: { videos: { id: string; items: Item[]; labels: string[] }[]; gsb: string | null; margin: number | null; reason: string }
+  ruleVersion: string; promptHash: string; seal: string; edited?: boolean; missingUp: string[]
+  decisions: Decisions
   modelLabel: string; elapsedSeconds: number; attempts: number; costYuan: number | null
   usage: { total_tokens: number; cached_tokens: number }
 }
 export interface Draft {
+  overrides?: OutputFieldOverrides
   key: string; videos: Video[]; selected: string; revision: number
-  report?: Report; edited?: boolean; confirmed: boolean
+  report?: Report; confirmed: boolean
+  pendingReport?: { prompts: string[]; report: Report }
 }
 export interface Policy {
   model: string; thinking: string; maxRetries: number; timeout: number; endpoint: string
 }
 
 export function fresh(scene: Scene): Draft {
-  const videos = scene.candidates.map(({ id, source }) => ({ id, source, checked: false, cards: [] }))
+  const videos = scene.candidates.map(({ id, source, up }) => ({ id, source, up, cards: [] }))
   const confirmed = videos.every(v => v.id) && new Set(videos.map(v => v.id)).size === videos.length
   return { key: scene.key, videos, selected: videos[0].source, confirmed, revision: 0 }
 }
@@ -76,20 +89,25 @@ export function framePlan(page: Player, meta: SyncedVideoMeta, v: Video, input: 
   return { frames: [n + offset], offset }
 }
 
+export function hasInput(c: Card) {
+  return !!(c.description.trim() || c.timeRange.trim() || c.input.trim() || c.frames.length)
+}
+
 export function payload(d: Draft) {
   if (!d.confirmed) throw Error('请先确认播放器对应关系')
   return d.videos.filter(v => v.id !== 'ref').map(v => {
-    if (!v.checked) throw Error('视频 ' + v.id + ' 尚未完整检查')
     return {
-      id: v.id, role: 'generated', checked: v.checked, key: v.key, offset: v.offset,
-      cards: v.cards.map(c => {
-        if (!c.description.trim()) throw Error('请填写视频 ' + v.id + ' 的问题描述或删除空卡')
+      id: v.id, source: v.source, role: 'generated', checked: true,
+      up: { videoId: v.id, source: v.source, original: v.up?.trim() ? v.up : null },
+      ...(v.cards.some(c => c.frames.length) ? {key: v.key, seed: v.seed, offset: v.offset} : {}),
+      cards: v.cards.filter(hasInput).map(c => {
+        if (!c.description.trim()) throw Error('请补充视频 ' + v.id + ' 的问题描述，或清除帧和时间')
         if (c.input.trim()) throw Error('视频 ' + v.id + ' 有尚未提取的帧号')
         return {
-          id: c.id, videoId: v.id, description: c.description.trim(), timeRange: c.timeRange.trim(),
-          frames: c.frames.map(({ videoId, key, frame, decodedFrame, pts }) => {
-            if (key !== v.key || videoId !== v.id || frame - (v.offset ?? -1) !== decodedFrame) throw Error('帧来源异常')
-            return { videoId, key, frame, decodedFrame, pts }
+          id: c.id, videoId: v.id, description: c.description, timeRange: c.timeRange,
+          frames: c.frames.map(({ cardId, videoId, key, frame, decodedFrame, pts }) => {
+            if (!v.seed || cardId !== c.id || key !== v.key || videoId !== v.id || frame - (v.offset ?? -1) !== decodedFrame) throw Error('帧来源异常，请移除失效帧后重新提取')
+            return { cardId, videoId, key, frame, decodedFrame, pts }
           }),
         }
       }),
@@ -97,17 +115,34 @@ export function payload(d: Draft) {
   })
 }
 
-export function reconcile(report: Report, reset = false) {
-  const r = report.result
-  let pending = false
-  for (const v of r.videos) {
-    const unknown = v.items.some(c => c.status === '待确认')
-    pending ||= unknown
-    v.labels = [...new Set(v.items.flatMap(c => c.label ? [c.label] : []))]
-    if (!v.labels.length && !unknown) v.labels.push('无')
+export function needsModel(videos: ReturnType<typeof payload>) {
+  return videos.some(v => v.cards.length) || (videos.map(v => v.id).sort().join(',') === 'A,B'
+    && videos[0].up.original === videos[1].up.original)
+}
+
+export function syncPrompts(d: Draft, scene: Scene) {
+  const prompts = d.videos.map(v => v.up ?? '')
+  let changed = false
+  for (const v of d.videos) {
+    const entry = scene.candidates.find(c => c.source === v.source)
+    if (!entry || (entry.id && entry.id !== v.id && d.confirmed && v.id !== 'ref' &&
+        scene.candidates.filter(c => c.id === entry.id).length === 1)) throw Error('视频来源或标识已变化，请重新核对')
+    // Ignore a legacy draft's manual UP override, including when the page has no text.
+    if ('original' in v) delete v.original
+    if (v.up !== entry.up) {
+      v.up = entry.up
+      changed = true
+    }
   }
-  const pair = r.videos.map(v => v.id).sort().join(',') === 'A,B'
-  if (reset || !pair || pending) r.gsb = r.margin = null
-  if (reset) r.reason = ''
-  return pair && !pending
+  if (changed) {
+    // A cold page scan can precede the reference text. Never use stale UP as input.
+    if (d.report) d.pendingReport = { prompts, report: d.report }
+    d.report = undefined
+    const saved = d.pendingReport
+    if (saved && d.videos.every((v,i) => (v.up ?? '') === saved.prompts[i])) {
+      d.report = saved.report
+      delete d.pendingReport
+    }
+  }
+  return changed
 }

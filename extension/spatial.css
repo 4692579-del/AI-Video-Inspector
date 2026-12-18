@@ -1,65 +1,203 @@
 body { display: flex; flex-direction: column }
 body > .view { height: auto; min-height: 0; flex: 1 }
-body:has(#settingsView:not([hidden])) #projects { display: none }
+body:has(#settingsView:not([hidden])) > :is(#projects, .topbar, #spatialView) { display: none }
 #projects {
-  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;
-  padding: 9px var(--gutter); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 100; flex: none;
+  padding: 5px var(--gutter); background: var(--surface); border-bottom: 1px solid var(--border);
 }
-#projects button {
-  display: grid; justify-items: center; align-content: center; gap: 2px;
-  border-radius: 13px; background: var(--surface); color: var(--ink-secondary);
-  border: 1px solid var(--border); min-height: 82px; padding: 6px; box-shadow: var(--shadow-sheet);
+#projectPicker { position: relative; width: fit-content }
+#projectName, .project-options strong {
+  font: 650 15px/1.5 var(--font-sans); white-space: nowrap;
 }
-#projects svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linejoin: round }
-#projects small { font: 10px/1.2 var(--font-mono); letter-spacing: .6px; opacity: .8 }
-#projects button:hover { border-color: var(--accent) }
-#projects button[aria-pressed=true], #spatialView button[aria-pressed=true],
+#projectPicker:has(#spatialProject[aria-pressed=true]) #projectName,
+#spatialProject strong { font-size: 14px }
+#projectPicker summary {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; cursor: pointer;
+  margin-left: -6px; padding: 0 6px; border-radius: var(--r-md);
+}
+#projectPicker svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; color: var(--ink-secondary);
+}
+#projectPicker[open] svg { transform: rotate(180deg) }
+.project-options {
+  position: absolute; top: calc(100% + 5px); left: 0; width: min(252px, 90vw);
+  padding: 4px; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface); box-shadow: var(--shadow-popover);
+}
+.project-options button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px;
+  border: none; border-radius: var(--r-sm); background: transparent; color: var(--ink);
+}
+.project-options small { font: 11px var(--font-mono); color: var(--ink-muted); margin-left: auto }
+.project-options button::after { content: ""; width: 14px; flex: none }
+.project-options button[aria-pressed=true]::after { content: "✓" }
+#projectPicker summary:hover, #projectPicker[open] summary, .project-options button:hover {
+  background: var(--surface-subtle);
+}
+#spatialView button[aria-pressed=true],
 #spatialView .pe-primary, #spatialView .pe-solid {
   color: white; background: var(--cta-bg); border-color: var(--cta-bg);
 }
-#peToolbar, #peFooter { padding: 9px var(--gutter); background: white; flex: none }
+#peToolbar { padding: 9px var(--gutter); background: white; flex: none }
 #peToolbar { border-bottom: 1px solid var(--border) }
-#peFooter { border-top: 1px solid var(--border); display: grid; gap: 7px }
+#peToolbar:empty, #peFooter:has(> .pe-notice:only-child:empty) { display: none }
+#peFooter { display: grid; gap: 8px; margin-top: 12px; grid-template-columns: minmax(0,1fr) }
+#peFooter .generate-row { grid-row: 1 }
+.pe-input .section-title-wrap, .pe-input .add-card-inline-btn { flex: none }
+.pe-input .section-title-wrap { flex-wrap: nowrap }
+.pe-input .section-bar { gap: 6px }
+.pe-input .pe-tabs { gap: 10px; min-width: 0; margin-right: auto; scrollbar-width: none; padding: 8px 9px 2px 1px; margin-block: -8px -2px }
+#spatialView .pe-tabs button { position: relative; padding: 3px 6px; border-radius: 6px; flex: none; scroll-margin-inline: 9px }
+.pe-tabs .title-count-sup {
+  position: absolute; top: -7px; right: -8px; transform: none;
+  box-shadow: 0 0 0 1.5px var(--surface); pointer-events: none;
+}
+.pe-card button.frame-range-meta { border: 0; background: transparent; cursor: pointer; color: var(--ink-muted) }
+.pe-frame-options { padding: 8px 10px; display: grid; gap: 6px; border-top: 1px solid var(--border) }
+.pe-input .quick-frame-btn { flex: none }
+.pe-input .model-pill { width: 100% }
+.pe-input .model-quick-wrap { max-width: 46% }
+.pe-input .model-popover { width: min(276px, calc(100vw - 58px)); max-height: 65vh; overflow-y: auto }
+.pe-input .primary-btn { padding-inline: 8px }
+@media(max-width: 345px) {
+  .pe-input .add-card-inline-btn { padding-inline: 2px }
+  #spatialView .pe-tabs button { padding-inline: 4px }
+  .pe-input .model-pill { padding-inline: 6px; gap: 3px }
+  .pe-input .composer-toolbar { padding-inline: 6px; gap: 4px }
+}
 #peMain { flex: 1; overflow-y: auto; padding: 10px var(--gutter) 18px; min-height: 0 }
 #peMain, .pe-stack, .pe-box, .pe-entry, #peToolbar { display: flex; flex-direction: column; gap: 9px }
 #peMain > * { flex: none }
 .pe-box, #peMain details { padding: 11px; border-radius: 12px; background: white; border: 1px solid var(--border); box-shadow: var(--shadow-sheet) }
-.pe-row, .pe-tabs, .pe-check { display: flex; align-items: center; gap: 6px; justify-content: space-between }
+.pe-row, .pe-tabs { display: flex; align-items: center; gap: 6px; justify-content: space-between }
 .pe-row { flex-wrap: wrap }
 .pe-row > * { min-width: 0 }
 .pe-row > :is(input,textarea,.pe-grow) { flex: 1; width: 0 }
 .pe-row > span:not(.pe-grow) { max-width: 60%; overflow-wrap: anywhere }
 .pe-tabs { justify-content: start; overflow-x: auto; scrollbar-width: thin; padding: 1px }
-.pe-check { justify-content: start; cursor: pointer; line-height: 1.45; font-size: 12px }
-.pe-check input { accent-color: var(--accent); margin: 0; flex: none }
-#spatialView button {
+#spatialView button:where(:not(.pe-input button), .pe-frame-options button, .pe-tabs button) {
   border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px;
   background: var(--surface); color: var(--ink-secondary); font-size: 12px;
   white-space: nowrap; font-weight: 550; line-height: 1.3;
 }
-#spatialView button:not(:disabled):hover { border-color: var(--border-strong); filter: brightness(.95) }
+#spatialView button:where(:not(.pe-input button), .pe-frame-options button, .pe-tabs button):not(:disabled):hover { border-color: var(--border-strong); filter: brightness(.95) }
 #spatialView :is(.pe-primary,.pe-stop) { font-size: 13px; min-height: 38px }
 #spatialView .pe-stop { background: var(--danger); color: white }
 #spatialView small, .pe-empty, #peMain details p { color: var(--ink-muted); font-size: 11.5px; overflow-wrap: anywhere }
 .pe-empty { text-align: center; margin: 12px 0 16px }
-#spatialView textarea { width: 100%; resize: vertical; min-height: 64px; padding: 9px; line-height: 1.5 }
+#spatialView textarea:not(.desc-textarea) { width: 100%; resize: vertical; min-height: 64px; padding: 9px; line-height: 1.5 }
 #spatialView .pe-row textarea { width: 0 }
-#spatialView :is(input:not([type=checkbox]),select) { height: 31px; max-width: 100%; padding: 4px 6px }
-#spatialView select { width: auto }
+#spatialView :is(input:not([type=checkbox]),select):not(.model-popover *) { height: 31px; max-width: 100%; padding: 4px 6px }
+#spatialView select:not(.model-popover *) { width: auto }
 #spatialView summary { font-weight: 600; cursor: pointer }
 #spatialView details[open] summary { margin-bottom: 10px }
-.pe-entry { border-top: 1px solid var(--border); padding: 9px 0 }
+.pe-box.pe-results > .pe-entry { border-top: 1px solid var(--border); padding: 13px 0 2px }
+#spatialView:not([data-visible-sections~="comparison"]) [data-report-section="comparison"],
+#spatialView:not([data-visible-sections~="contrast"]) [data-report-section="contrast"],
+#spatialView:not([data-visible-sections~="context"]) [data-report-section="context"] { display: none }
+.pe-section-switch { justify-content: space-between; min-height: 24px; font-size: 13px }
+.pe-ai-title::after {
+  content: "";
+  display: inline-block;
+  width: 1.18em;
+  height: 1em;
+  margin-inline-start: 4px;
+  vertical-align: -0.14em;
+  background-color: currentColor;
+  /* 高光时刻.svg */
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%201204%201024%22%3E%3Cpath%20d=%22M514.928941%20501.872941c105.487059%2051.245176%20171.120941%20143.849412%20209.340235%20240.564706%2052.276706-123.994353%20143.954824-193.490824%20229.820236-232.395294-118.061176-51.922824-185.088-146.989176-223.164236-237.703529C682.315294%20395.241412%20595.802353%20463.706353%20514.936471%20501.865412M725.549176%201024c-24.538353%200-44.446118-19.930353-44.521411-44.468706v-0.037647c-0.030118-17.573647-5.300706-429.696-357.918118-429.696A44.536471%2044.536471%200%200%201%20278.588235%20505.223529a44.513882%2044.513882%200%200%201%2044.521412-44.574117c14.494118-0.105412%20357.918118-6.987294%20357.918118-416.075294a44.521412%2044.521412%200%200%201%2089.035294-0.075294c0.075294%2016.978824%205.985882%20416.150588%20390.121412%20416.150588A44.536471%2044.536471%200%200%201%201204.705882%20505.223529a44.559059%2044.559059%200%200%201-44.521411%2044.574118c-15.841882%200.075294-390.113882%206.919529-390.113883%20429.628235V980.141176A44.551529%2044.551529%200%200%201%20725.549176%201024M393.246118%20221.244235c-144.052706%200-149.481412-125.974588-149.624471-140.318117A35.930353%2035.930353%200%200%200%20207.691294%2045.176471a35.900235%2035.900235%200%200%200-35.937882%2035.930353c0%20134.889412-122.096941%20139.994353-135.823059%20140.137411A35.900235%2035.900235%200%200%200%200%20257.174588a35.900235%2035.900235%200%200%200%2035.930353%2035.937883c130.861176%200%20135.717647%20130.575059%20135.830588%20145.310117A35.900235%2035.900235%200%200%200%20207.683765%20474.352941a35.900235%2035.900235%200%200%200%2035.930353-35.930353c0-140.069647%20134.422588-145.167059%20149.62447-145.317647A35.900235%2035.900235%200%200%200%20429.176471%20257.182118a35.900235%2035.900235%200%200%200-35.930353-35.930353M455.190588%20841.321412c-84.879059%200-90.074353-70.249412-90.255059-84.419765a26.691765%2026.691765%200%200%200-53.383529%200.143059c0%2079.284706-68.080941%2084.096-81.566118%2084.276706A26.699294%2026.699294%200%200%200%20203.294118%20868.013176a26.699294%2026.699294%200%200%200%2026.691764%2026.691765c78.471529%200%2081.498353%2078.682353%2081.566118%2087.544471A26.699294%2026.699294%200%200%200%20338.243765%201008.941176a26.699294%2026.699294%200%200%200%2026.691764-26.691764c0-84.201412%2081.106824-87.439059%2090.255059-87.544471A26.699294%2026.699294%200%200%200%20481.882353%20868.013176a26.699294%2026.699294%200%200%200-26.691765-26.691764%22/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .pe-included, .pe-notice { color: var(--danger); overflow-wrap: anywhere }
 .pe-notice:empty { display: none }
-.pe-thumbs { display: flex; flex-wrap: wrap; gap: 6px }
-.pe-thumbs div { position: relative }
-#spatialView .pe-thumbs button:first-child { padding: 3px; font: 11px var(--font-mono) }
-.pe-thumbs img { display: block; width: 76px; height: 46px; object-fit: contain; background: var(--bg-canvas); margin-bottom: 3px }
-#spatialView .pe-thumbs button:last-child { position: absolute; right: 2px; top: 2px; width: 19px; padding: 0; line-height: 18px }
+.pe-notice { white-space: pre-line; max-height: 22vh; overflow-y: auto; line-height: 1.55 }
+.pe-results { overflow-wrap: anywhere; line-height: 1.55; font-size: 13px }
+.pe-results > .pe-entry { gap: 7px }
+.pe-issue-heading { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere }
+.pe-issue-heading > b { flex: none }
+#spatialView .pe-severity-toggle {
+  flex: none; align-self: center; width: 24px; height: 24px; margin: -3px 0 -3px -7px;
+  padding: 0; border: 0; background: transparent; color: var(--danger);
+  display: grid; place-items: center; cursor: pointer;
+}
+#spatialView .pe-severity-toggle:hover { background: var(--surface-muted, #f4f5f7) }
+.pe-severity-toggle::before {
+  content: ""; border-inline: 5px solid transparent; border-top: 6px solid currentColor;
+}
+.pe-severity-toggle[aria-expanded=true]::before { transform: rotate(180deg) }
+#spatialView .pe-ok { color: #137153; font-weight: 550 }
+#peMain .pe-results details { box-shadow: none; background: var(--surface); padding: 9px; font-size: 12px }
+#peMain .pe-results details p { margin: 4px 0 10px; white-space: pre-wrap; color: var(--ink-secondary) }
+#peMain .pe-results .pe-quote { border-left: 2px solid var(--accent); padding-left: 8px }
+.pe-overview { gap: 8px }
+.pe-overview .detect-card-body { text-align: right; font-size: 13px; font-weight: 400 }
+.pe-comparison-title { line-height: 30px }
+.pe-results .pe-stack:empty { display: none }
 #pePreview { width: 96%; border: none; border-radius: 12px; padding: 10px }
 #pePreview::backdrop { background: #14171f99 }
 #pePreview img { display: block; margin: 8px auto 0; max-height: 78vh; max-width: 100% }
-@media (max-height: 620px) {
-  #projects button { min-height: 48px }
-  #projects svg { display: none }
+
+#upPromptPopover.is-reference {
+  position: absolute;
+  top: calc(100% + 4px);
+  max-height: calc(100vh - 110px);
 }
+#referenceTabs {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr 1fr;
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 3px;
+}
+#referenceTabs button {
+  border: none; background: transparent; cursor: pointer; font-family: inherit;
+  padding: 6px 2px;
+  color: var(--ink-muted);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#referenceTabs button[aria-pressed=true] {
+  background: var(--surface);
+  box-shadow: var(--shadow-sheet);
+  color: var(--ink);
+  font-weight: 600;
+}
+#referenceRun { background: var(--accent); color: white; border-color: var(--accent) }
+#referenceRun:disabled { opacity: .55 }
+#upPromptPopover.is-reference .up-prompt-body { max-height: min(58vh, 540px); line-height: 1.8 }
+
+.reference-timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: event;
+}
+.reference-timeline li {
+  position: relative;
+  counter-increment: event;
+  padding: 0 0 12px 28px;
+}
+.reference-timeline li:last-child { padding-bottom: 0 }
+.reference-timeline li::before {
+  content: counter(event);
+  position: absolute;
+  left: 0;
+  width: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.reference-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 24px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+.reference-timeline p { margin: 2px 0 0; color: var(--ink-secondary) }
+.reference-constraints { margin: 4px 0 0; padding-left: 1.35em; list-style: disc }
+.reference-constraints li + li { margin-top: 5px }

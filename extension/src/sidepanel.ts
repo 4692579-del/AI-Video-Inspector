@@ -1,3 +1,5 @@
+import { createReferenceMenu } from './spatial/reference'
+import { makeIcon, autoSizeTextarea, ICON_PLUS, ICON_CLOSE, ICON_ALERT, ICON_CHECK, ICON_CHEVRON_DOWN, paintGeneration, generationMetrics } from './composer'
 import {
   buildMergedAnnotationText,
   calibrateFrameOffset,
@@ -51,7 +53,7 @@ import {
   extractFramesApi,
   fetchFullFrameApi,
   generateAnnotationApi,
-  getConfigApi,
+  getConfigApi, getSpatialConfig, saveSpatialConfig,
   getRulesApi,
   getVideoQualityStatusApi,
   saveConfigApi,
@@ -65,7 +67,7 @@ import {
 // DOM references
 const workbenchView = document.querySelector<HTMLElement>('#workbenchView')!
 const settingsView = document.querySelector<HTMLElement>('#settingsView')!
-const topbarEl = document.querySelector<HTMLElement>('#workbenchView .topbar')!
+const topbarEl = document.querySelector<HTMLElement>('body > .topbar')!
 const videoProgressRing = document.querySelector<HTMLElement>('#videoProgressRing')!
 const videoProgressArc = document.querySelector<SVGCircleElement>('#videoProgressArc')!
 const videoProgressText = document.querySelector<HTMLElement>('#videoProgressText')!
@@ -90,6 +92,7 @@ const cardVerdictsContainer = document.querySelector<HTMLElement>('#cardVerdicts
 const consentBar = document.querySelector<HTMLElement>('#consentBar')!
 const consentCheckbox = document.querySelector<HTMLInputElement>('#consentCheckbox')!
 const modelQuickWrap = document.querySelector<HTMLElement>('.model-quick-wrap')!
+const qualityActions = modelQuickWrap.parentElement!
 const modelQuickBtn = document.querySelector<HTMLButtonElement>('#modelQuickBtn')!
 const activeModelIcon = document.querySelector<HTMLImageElement>('#activeModelIcon')!
 const activeModelName = document.querySelector<HTMLElement>('#activeModelName')!
@@ -161,36 +164,6 @@ let videoSyncError = ''
 let videoSyncStage = ''
 let videoSyncPercent = 0
 const PROGRESS_RING_CIRCUMFERENCE = 2 * Math.PI * 17
-
-const SVG_NS = 'http://www.w3.org/2000/svg'
-function makeIcon(pathD: string, className = 'ui-icon', strokeWidth = '1.65'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg')
-  svg.setAttribute('class', className)
-  svg.setAttribute('viewBox', '0 0 16 16')
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('aria-hidden', 'true')
-  const p = document.createElementNS(SVG_NS, 'path')
-  p.setAttribute('d', pathD)
-  p.setAttribute('stroke', 'currentColor')
-  p.setAttribute('stroke-width', strokeWidth)
-  p.setAttribute('stroke-linecap', 'round')
-  p.setAttribute('stroke-linejoin', 'round')
-  svg.append(p)
-  return svg
-}
-const ICON_CHEVRON_DOWN = 'M4.25 6.25L8 10L11.75 6.25'
-const ICON_CLOSE = 'M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5'
-const ICON_ALERT = 'M8 2.25L14 13H2L8 2.25ZM8 6.5V9.25M8 11.25H8.01'
-const ICON_SPARKLE = 'M8 2L9.45 6.55L14 8L9.45 9.45L8 14L6.55 9.45L2 8L6.55 6.55L8 2Z'
-const ICON_STOP = 'M4.5 4.5H11.5V11.5H4.5Z'
-const ICON_CHECK = 'M3.5 8.25L6.5 11.25L12.5 5.25'
-const ICON_PLUS = 'M8 3.5V12.5M3.5 8H12.5'
-
-function autoSizeTextarea(area: HTMLTextAreaElement) {
-  area.style.height = 'auto'
-  const next = Math.min(180, Math.max(58, area.scrollHeight))
-  area.style.height = `${next}px`
-}
 
 // In-flight AI request tracking (isolated by questionKey + clearEpoch!)
 let inflightJob: {
@@ -278,6 +251,7 @@ function setProgressRing(tone: 'idle' | 'syncing' | 'ready' | 'warn' | 'error', 
 }
 
 function updateTopbarInPlace() {
+  if (projects.spatial) return
   if (currentSnapshot.status !== 'READY') {
     const tip =
       currentSnapshot.status === 'BLOCKED'
@@ -326,7 +300,7 @@ function updateTopbarInPlace() {
 function updateLiveCurrentFrameButtons() {
   const v = getSelectedPageVideo()
   const hasLiveFrame = v !== undefined && v.uiFrame !== null && Number.isInteger(v.uiFrame)
-  document.querySelectorAll<HTMLButtonElement>('.quick-frame-btn').forEach(btn => {
+  cardsContainer.querySelectorAll<HTMLButtonElement>('.quick-frame-btn').forEach(btn => {
     const labelEl = btn.querySelector<HTMLSpanElement>('.quick-frame-label')
     if (hasLiveFrame) {
       btn.disabled = false
@@ -734,21 +708,26 @@ function getActiveAudioForOutput(draft: QuestionDraft): AudioInspectionResult | 
 }
 
 function updateOutputFieldsUI(preserveFocused = true) {
-  renderAudioInspectionSection(
-    Boolean(inflightJob && inflightJob.questionKey === activeQuestionKey && inflightJob.runAudioCheck),
-  )
-  renderUpConflictSection(
-    Boolean(inflightJob && inflightJob.questionKey === activeQuestionKey && inflightJob.runUpConflictCheck),
-  )
-  renderVideoQualitySection()
-  const resolved = resolveEightOutputFields(currentSnapshot.context, activeDraft, {
-    audioCheckEnabled,
-    currentAudioSource: generatedVideoSrc(),
-  })
+  if (!projects.spatial) {
+    renderAudioInspectionSection(
+      Boolean(inflightJob && inflightJob.questionKey === activeQuestionKey && inflightJob.runAudioCheck),
+    )
+    renderUpConflictSection(
+      Boolean(inflightJob && inflightJob.questionKey === activeQuestionKey && inflightJob.runUpConflictCheck),
+    )
+    renderVideoQualitySection()
+  }
+  const resolved = projects.spatial
+    ? resolveEightOutputFields(projects.context, { overrides: projects.overrides, cards: [] })
+    : resolveEightOutputFields(currentSnapshot.context, activeDraft, {
+        audioCheckEnabled,
+        currentAudioSource: generatedVideoSrc(),
+      })
   syncAnnotationBtn.hidden = !activeDraft.overrides.annotationManuallyEdited
 
   let missingPackageCount = 0
   for (const key of OUTPUT_KEYS) {
+    if (projects.spatial && key === 'annotationResult') continue
     const inputEl = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#out-${key}`)!
     const badgeEl = document.querySelector<HTMLElement>(`#badge-${key}`)
     const copyBtn = document.querySelector<HTMLButtonElement>(`.copy-btn[data-copy="${key}"]`)!
@@ -833,8 +812,12 @@ function needsChineseTranslation(text: string): boolean {
   return otherLetterCount >= 20 && hanCount * 3 < otherLetterCount
 }
 
+function topbarPrompt() {
+  return (projects.spatial ? projects.prompt : currentSnapshot.context?.prompt || '').trim()
+}
+
 function getDisplayedUpPromptText(): string {
-  const original = String(currentSnapshot.context?.prompt || '').trim()
+  const original = topbarPrompt()
   if (!original) return ''
   if (upPromptDisplayMode === 'translated') {
     const cached = upTranslationCache.get(original)
@@ -843,8 +826,14 @@ function getDisplayedUpPromptText(): string {
   return original
 }
 
+const referenceMenu = createReferenceMenu(upPromptPopover, () => ({
+  spatial: projects.spatial, question: projects.referenceKey, text: topbarPrompt(),
+  authorized: projects.preferences.allowed,
+}))
+
 function renderUpPromptPopover() {
-  const promptText = String(currentSnapshot.context?.prompt || '').trim()
+  if (referenceMenu()) return
+  const promptText = topbarPrompt()
   if (promptText !== upTranslateLastPrompt) {
     upTranslateLastPrompt = promptText
     upPromptDisplayMode = 'original'
@@ -1379,31 +1368,13 @@ window.addEventListener('keydown', ev => {
 })
 
 // Generate / Stop Single-Model AI Annotation
-function setGenerateBtnIcon(isStopping: boolean) {
-  const iconEl = generateBtn.querySelector<SVGSVGElement>('.btn-icon')
-  if (!iconEl) return
-  const path = iconEl.querySelector('path')
-  if (!path) return
-  path.setAttribute('d', isStopping ? ICON_STOP : ICON_SPARKLE)
-  path.setAttribute('fill', isStopping ? 'currentColor' : 'none')
-}
-
 function syncGenerateButtonState() {
   consentBar.hidden = apiConsent
   consentCheckbox.checked = apiConsent
 
-  if (inflightJob && inflightJob.questionKey === activeQuestionKey) {
-    generateBtn.classList.add('is-stopping')
-    generateBtn.disabled = inflightJob.stopping
-    setGenerateBtnIcon(true)
-    const sec = ((Date.now() - inflightJob.startedAt) / 1000).toFixed(1)
-    generateBtnLabel.textContent = inflightJob.stopping ? '正在停止…' : `停止生成 (${sec}s)`
-  } else {
-    generateBtn.classList.remove('is-stopping')
-    generateBtn.disabled = false
-    setGenerateBtnIcon(false)
-    generateBtnLabel.textContent = '生成标注结果'
-  }
+  const job = inflightJob?.questionKey === activeQuestionKey ? inflightJob : null
+  generateBtn.disabled = !!job?.stopping
+  paintGeneration(generateBtn, generateBtnLabel, job)
 }
 
 function showRunFeedback(text: string, tone: 'neutral' | 'ok' | 'error' = 'neutral') {
@@ -1422,12 +1393,7 @@ function renderLastMetricsBanner() {
     runFeedback.hidden = true
     return
   }
-  const costTxt = m.costYuan !== null ? `¥${m.costYuan.toFixed(5)}` : '费用待核'
-  const cacheTxt = m.cachedTokens > 0 ? ` (缓存命中 ${m.cachedTokens.toLocaleString()})` : ''
-  showRunFeedback(
-    `${m.modelLabel} · ${m.elapsedSeconds.toFixed(1)}s · ${m.totalTokens.toLocaleString()} tok${cacheTxt} · ${costTxt}`,
-    'ok',
-  )
+  showRunFeedback(generationMetrics(m.modelLabel, m.elapsedSeconds, m.totalTokens, m.cachedTokens, m.costYuan), 'ok')
 }
 
 function normalizeAudioInspection(raw: any, source: string): AudioInspectionResult {
@@ -1981,7 +1947,28 @@ async function applySnapshot(snap: PageSnapshot) {
   }
 }
 
-const projects = installProjects(() => void refreshPageSnapshot(), writeClipboardText)
+const projects = installProjects(() => void refreshPageSnapshot(), writeClipboardText, {
+  progress: setProgressRing,
+  modelQuickWrap,
+  syncModel: cfg => syncQuickModelUI(cfg, true),
+  update: () => updateOutputFieldsUI(true),
+  reset: () => {
+    setModelPopoverOpen(false)
+    if (!projects.spatial) qualityActions.prepend(modelQuickWrap)
+    syncQuickModelUI(currentModelConfig(), projects.spatial)
+    setPackagePopoverOpen(false)
+    setUpPromptPopoverOpen(false)
+    clearConfirmArmed = false
+    window.clearTimeout(clearConfirmTimer)
+    clearQuestionBtn.classList.remove('confirming')
+    clearQuestionBtn.textContent = '清空本题'
+    const title = projects.spatial ? '空间一致性设置' : '模型配置、规则库与费用统计'
+    openSettingsBtn.title = title
+    openSettingsBtn.setAttribute('aria-label', title)
+    if (!projects.spatial) updateTopbarInPlace()
+    updateOutputFieldsUI(false)
+  },
+})
 let scanSequence = 0
 async function refreshPageSnapshot() {
   if (projects.spatial) return projects.refresh()
@@ -2006,6 +1993,14 @@ for (const key of OUTPUT_KEYS) {
   const inputEl = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#out-${key}`)!
   inputEl.addEventListener('input', () => {
     const val = inputEl.value
+    if (projects.spatial && key !== 'annotationResult') {
+      const overrides = projects.overrides
+      overrides[key] = val
+      if (key === 'twentyPercent') overrides.twentyPercentManuallyEdited = !!val.trim()
+      projects.saveOverrides()
+      updateOutputFieldsUI()
+      return
+    }
     if (key === 'annotationResult') {
       activeDraft.overrides.annotationManuallyEdited = true
       activeDraft.overrides.annotationResult = val
@@ -2090,6 +2085,7 @@ addCardBtn.onclick = async () => {
 }
 
 clearQuestionBtn.onclick = async () => {
+  if (projects.spatial) return projects.clear()
   if (!clearConfirmArmed) {
     clearConfirmArmed = true
     clearQuestionBtn.classList.add('confirming')
@@ -2175,9 +2171,14 @@ videoQualityFoldBtn.onclick = () => {
 
 generateBtn.onclick = () => void startOrStopGeneration()
 
+let spatialConfig: any = null
+function currentModelConfig() {
+  return projects.spatial ? spatialConfig : backendConfig
+}
+
 const quickGptSlider = createGptThinkingSlider({
   onChange: nextLevel => {
-    const slug = quickModelSelect.value || backendConfig?.activeModel
+    const slug = quickModelSelect.value || currentModelConfig()?.activeModel
     if (!slug) return
     quickThinkingSelect.value = nextLevel
     void persistQuickModelChange(slug, nextLevel)
@@ -2232,8 +2233,10 @@ function setQuickModelControlsDisabled(disabled: boolean) {
   })
 }
 
-function syncQuickModelUI(cfg: any) {
-  backendConfig = cfg
+function syncQuickModelUI(cfg: any, spatial = false) {
+  if (spatial) spatialConfig = cfg
+  else backendConfig = cfg
+  if (projects.spatial !== spatial) return
   const models: Record<string, any> = cfg?.models || {}
   const slugs = Object.keys(models)
   const activeSlug = cfg?.activeModel && models[cfg.activeModel] ? cfg.activeModel : slugs[0] || ''
@@ -2289,7 +2292,7 @@ function syncQuickModelUI(cfg: any) {
     optBtn.onclick = () => {
       if (slug === quickModelSelect.value) return
       quickModelSelect.value = slug
-      const nextModel = backendConfig?.models?.[slug]
+      const nextModel = currentModelConfig()?.models?.[slug]
       if (nextModel) renderQuickThinkingOptions(nextModel, slug)
       void persistQuickModelChange(slug)
     }
@@ -2301,6 +2304,7 @@ function syncQuickModelUI(cfg: any) {
 }
 
 async function persistQuickModelChange(nextSlug: string, nextThinking?: string) {
+  const spatial = projects.spatial
   setQuickModelControlsDisabled(true)
   quickThinkingSelect.disabled = true
   quickGptSlider.setDisabled(true)
@@ -2310,34 +2314,42 @@ async function persistQuickModelChange(nextSlug: string, nextThinking?: string) 
     if (nextThinking) {
       payload.thinkingLevels = { [nextSlug]: nextThinking }
     }
-    const updated = await saveConfigApi(payload)
-    syncQuickModelUI(updated)
+    if (spatial) projects.setModelSaving(true)
+    const updated = await (spatial ? saveSpatialConfig(payload) : saveConfigApi(payload))
+    if (spatial) projects.applyConfig(updated)
+    else syncQuickModelUI(updated)
+    if (projects.spatial !== spatial) return
     const activeKey = updated?.activeModel || nextSlug
     const m = updated?.models?.[activeKey]
     const lvlName = getThinkingLevelName(m?.thinkingLevel || '', m, activeKey, 'short')
     quickModelStatus.textContent = lvlName ? `✓ 已切换 · 思考 ${lvlName}` : '✓ 已保存'
   } catch (err: any) {
+    if (projects.spatial !== spatial) return
     quickModelStatus.textContent = err?.message || String(err)
-    if (backendConfig) syncQuickModelUI(backendConfig)
+    if (currentModelConfig()) syncQuickModelUI(currentModelConfig(), spatial)
   } finally {
-    setQuickModelControlsDisabled(!Object.keys(backendConfig?.models || {}).length)
-    const thinkingDisabled = !(backendConfig?.models?.[quickModelSelect.value]?.thinkingLevels || []).length
-    quickThinkingSelect.disabled = thinkingDisabled
-    quickGptSlider.setDisabled(thinkingDisabled)
+    if (spatial) projects.setModelSaving(false)
+    if (projects.spatial === spatial) {
+      const config = currentModelConfig()
+      setQuickModelControlsDisabled(!Object.keys(config?.models || {}).length)
+      const thinkingDisabled = !config?.models?.[quickModelSelect.value]?.thinkingLevels?.length
+      quickThinkingSelect.disabled = thinkingDisabled
+      quickGptSlider.setDisabled(thinkingDisabled)
+    }
   }
 }
 
 quickModelSelect.onchange = () => {
   const nextSlug = quickModelSelect.value
-  const nextModel = backendConfig?.models?.[nextSlug]
+  const nextModel = currentModelConfig()?.models?.[nextSlug]
   if (nextModel) renderQuickThinkingOptions(nextModel, nextSlug)
   void persistQuickModelChange(nextSlug)
 }
 
 quickThinkingSelect.onchange = () => {
-  const slug = quickModelSelect.value || backendConfig?.activeModel
+  const slug = quickModelSelect.value || currentModelConfig()?.activeModel
   if (!slug) return
-  const model = backendConfig?.models?.[slug]
+  const model = currentModelConfig()?.models?.[slug]
   if (model && isGptThinkingModel(model, slug) && (model.thinkingLevels || []).length > 1) {
     quickGptSlider.update({
       modelName: getShortModelDisplayName(model, slug),
@@ -2371,8 +2383,18 @@ const settingsCtrl = initSettingsController(document.querySelector<HTMLElement>(
   },
 })
 
+const spatialSettings = initSettingsController(document.querySelector<HTMLElement>('#settingsContent')!, {
+  spatial: projects,
+  getConsent: () => projects.preferences.allowed,
+  setConsent: projects.setConsent,
+  getActiveDraft: () => ({ frameOffsetOverride: projects.preferences.offset }),
+  onFrameOffsetChanged: projects.setOffset,
+  onConfigUpdated: projects.applyConfig,
+  onRulesUpdated: () => {},
+})
+
 translateUpPromptBtn.onclick = async () => {
-  const promptText = String(currentSnapshot.context?.prompt || '').trim()
+  const promptText = topbarPrompt()
   if (!promptText || !needsChineseTranslation(promptText)) return
 
   // Instant toggle between cached translation and original (0 network calls)
@@ -2396,13 +2418,13 @@ translateUpPromptBtn.onclick = async () => {
     const translated = String(res?.translation || '').trim()
     if (!translated) throw new Error('翻译结果为空')
     upTranslationCache.set(promptText, translated)
-    if (String(currentSnapshot.context?.prompt || '').trim() === promptText) {
+    if (topbarPrompt() === promptText) {
       upPromptDisplayMode = 'translated'
       upTranslateErrorText = ''
     }
   } catch (err: any) {
     if (ctrl.signal.aborted) return
-    if (String(currentSnapshot.context?.prompt || '').trim() === promptText) {
+    if (topbarPrompt() === promptText) {
       upTranslateErrorText = err?.message || '翻译失败，请稍后重试'
     }
   } finally {
@@ -2430,7 +2452,9 @@ function openModelSettings() {
   setPackagePopoverOpen(false)
   workbenchView.hidden = true
   settingsView.hidden = false
-  void settingsCtrl.open('models')
+  settingsView.querySelector('.settings-heading')!.textContent = projects.spatial ? '空间一致性设置' : '视频质量设置'
+  const controller = projects.spatial ? spatialSettings : settingsCtrl
+  void controller.open('models')
 }
 
 openSettingsBtn.onclick = openModelSettings
@@ -2444,18 +2468,21 @@ modelQuickBtn.onclick = async () => {
   }
   setUpPromptPopoverOpen(false)
   setPackagePopoverOpen(false)
-  if (!backendConfig) {
+  const spatial = projects.spatial
+  if (!currentModelConfig()) {
     quickModelStatus.textContent = '正在读取模型配置…'
     setModelPopoverOpen(true)
     try {
-      syncQuickModelUI(await getConfigApi())
+      if (spatial) projects.applyConfig(await getSpatialConfig())
+      else syncQuickModelUI(await getConfigApi())
+      if (projects.spatial !== spatial) return
       quickModelStatus.textContent = '切换后自动保存'
     } catch {
-      quickModelStatus.textContent = '无法连接本地服务'
+      if (projects.spatial === spatial) quickModelStatus.textContent = '无法连接本地服务'
     }
     return
   }
-  syncQuickModelUI(backendConfig)
+  syncQuickModelUI(currentModelConfig(), spatial)
   quickModelStatus.textContent = '切换后自动保存'
   setModelPopoverOpen(true)
 }
@@ -2492,6 +2519,12 @@ document.addEventListener('keydown', ev => {
 
 backToWorkbenchBtn.onclick = () => {
   settingsView.hidden = true
+  settingsCtrl.close()
+  spatialSettings.close()
+  if (projects.spatial) {
+    void projects.refresh()
+    return
+  }
   workbenchView.hidden = false
   syncGenerateButtonState()
   renderCards()
@@ -2501,6 +2534,7 @@ backToWorkbenchBtn.onclick = () => {
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id) return
   if (projects.spatial) {
+    if (!settingsView.hidden) return
     if (message?.type === MSG_PAGE_UPDATED || message?.type === MSG_TAB_CHANGED) void projects.refresh()
     return
   }
@@ -2529,6 +2563,7 @@ async function bootstrap() {
       syncQuickModelUI(cfg)
     })
     .catch(() => {
+      if (projects.spatial) return
       activeModelIcon.hidden = true
       activeModelName.textContent = '本地服务未启动'
       activeThinkingTag.hidden = true
@@ -2545,7 +2580,7 @@ async function bootstrap() {
 
   // Lightweight background heartbeat while side panel stays open
   window.setInterval(() => {
-    if (!document.hidden && (!workbenchView.hidden || projects.spatial)) {
+    if (!document.hidden && settingsView.hidden && (!workbenchView.hidden || projects.spatial)) {
       void refreshPageSnapshot()
     }
   }, 1600)

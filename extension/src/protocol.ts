@@ -20,6 +20,8 @@ export interface PageContext {
 }
 
 export interface PageVideo {
+  spatialUp?: string
+  spatialLabel?: string
   index: number
   label: string
   role: VideoRole
@@ -49,6 +51,7 @@ export interface PageSnapshot {
 }
 
 export interface SyncedVideoMeta {
+  seed?: string
   role: 'generated' | 'reference' | 'unknown'
   key: string
   width: number

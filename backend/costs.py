@@ -112,8 +112,10 @@ def _record_local_date(rec: dict, path: Path) -> str | None:
         return None
 
 
-def summarize_ledger(ledger_dir: Path, cfg: dict | None = None, date_filter: str | None = None) -> dict:
+def summarize_ledger(ledger_dir: Path, cfg: dict | None = None, date_filter: str | None = None, *, project='quality') -> dict:
     """Aggregate immutable usage records saved in .avi-cache/ledger/, with optional YYYY-MM-DD local date filtering."""
+    if project not in ('quality', 'spatial'):
+        raise ValueError('未知费用板块')
     selected_date = str(date_filter or '').strip() or None
     if selected_date and not DATE_KEY_RE.fullmatch(selected_date):
         raise ValueError('日期格式无效，应为 YYYY-MM-DD')
@@ -161,9 +163,12 @@ def summarize_ledger(ledger_dir: Path, cfg: dict | None = None, date_filter: str
     recent_limit = 50 if selected_date else 25
 
     for path in files:
+        legacy_id = path.name.partition('_')[2]
         try:
             rec = json.loads(path.read_text(encoding='utf8'))
         except (OSError, ValueError):
+            if legacy_id.startswith('pe_') != (project == 'spatial'):
+                continue
             day = _record_local_date({}, path)
             if day:
                 d_bucket = by_date.setdefault(day, {
@@ -186,6 +191,11 @@ def summarize_ledger(ledger_dir: Path, cfg: dict | None = None, date_filter: str
                 totals['unknownCostRequests'] += 1
             continue
 
+        # Pre-split PE-RM requests were always prefixed by spatial.generate.
+        client_id = str(rec.get('clientRequestId') or legacy_id)
+        owner = rec.get('project') or ('spatial' if client_id.startswith('pe_') else 'quality')
+        if owner != project:
+            continue
         day = _record_local_date(rec, path) or today
         model_id = rec.get('model') or 'unknown'
         succeeded = rec.get('stage') == 'complete' and rec.get('http') == 200

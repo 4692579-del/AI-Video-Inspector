@@ -70,8 +70,9 @@ def _format_env_value(val: str) -> str:
     return val
 
 
-def save_env_keys(api_keys: dict[str, str]) -> None:
+def save_env_keys(api_keys: dict[str, str], path: Path | None = None) -> None:
     """Persist API keys ONLY into local .env (never ai_config.json or browser extension storage)."""
+    path = path or ENV_PATH
     cleaned: dict[str, str] = {}
     for raw_k, raw_v in api_keys.items():
         k = str(raw_k or '').strip()
@@ -89,8 +90,8 @@ def save_env_keys(api_keys: dict[str, str]) -> None:
         return
 
     existing_lines: list[str] = []
-    if ENV_PATH.exists():
-        existing_lines = ENV_PATH.read_text(encoding='utf-8-sig').splitlines()
+    if path.exists():
+        existing_lines = path.read_text(encoding='utf-8-sig').splitlines()
 
     remaining = dict(cleaned)
     out_lines: list[str] = []
@@ -105,13 +106,32 @@ def save_env_keys(api_keys: dict[str, str]) -> None:
     for key, val in remaining.items():
         out_lines.append(f'{key}={_format_env_value(val)}')
 
-    tmp = ENV_PATH.with_name(ENV_PATH.name + '.tmp')
+    tmp = path.with_name(path.name + '.tmp')
     tmp.write_text('\n'.join(out_lines) + '\n', encoding='utf8')
-    tmp.replace(ENV_PATH)
+    tmp.replace(path)
 
 
-def load_raw_config() -> dict:
-    cfg = json.loads(CONFIG_PATH.read_text(encoding='utf8'))
+_config_lock = threading.RLock()
+
+
+def _spatial_path():
+    return CONFIG_PATH.with_name('ai_config.spatial.json')
+
+
+def _spatial_env():
+    return ENV_PATH.with_name('.env.spatial')
+
+
+def _project_env(spatial):
+    path = _spatial_env()
+    if spatial and path.exists():
+        return dotenv_values(path, encoding='utf-8-sig', interpolate=False)
+    return env_map()
+
+
+def load_raw_config(spatial=False) -> dict:
+    path = _spatial_path() if spatial and _spatial_path().exists() else CONFIG_PATH
+    cfg = json.loads(path.read_text(encoding='utf8'))
     cfg['maxRetries'] = min(max(0, int(cfg.get('maxRetries', 1))), MAX_ALLOWED_RETRIES)
     cfg['timeout'] = min(max(10, int(cfg.get('timeout', 60))), 300)
     cfg['imageEdge'] = min(max(256, int(cfg.get('imageEdge', 768))), 1536)
@@ -218,10 +238,10 @@ def request_options(model):
     return options
 
 
-def public_config_view() -> dict:
+def public_config_view(spatial=False) -> dict:
     """Return config and key-presence status without ever exposing API secrets."""
-    cfg = load_raw_config()
-    env = env_map()
+    cfg = load_raw_config(spatial)
+    env = _project_env(spatial)
     models_out = {}
     for key_name, m in (cfg.get('models') or {}).items():
         env_var = str(m.get('key') or '').strip()
@@ -249,8 +269,17 @@ def public_config_view() -> dict:
     }
 
 
-def save_config(update: dict) -> dict:
-    cfg = load_raw_config()
+def save_config(update: dict, spatial=False) -> dict:
+    with _config_lock:
+        return _save_config(update, spatial)
+
+
+def _save_config(update, spatial):
+    cfg = load_raw_config(spatial)
+    if spatial and update.get('migrateLegacy') and cfg.get('spatialConfigured'):
+        return public_config_view(True)
+    if spatial:
+        cfg['spatialConfigured'] = True
     pending_api_keys: dict[str, str] = {}
     if 'apiKeys' in update:
         raw_keys = update['apiKeys']
@@ -353,19 +382,30 @@ def save_config(update: dict) -> dict:
         cfg['activeModel'] = active
     elif cfg.get('activeModel') not in cfg['models']:
         cfg['activeModel'] = next(iter(cfg['models']))
-    dump(CONFIG_PATH, cfg)
+    # Freeze the old shared defaults before either project changes them.
+    if not spatial and not _spatial_path().exists():
+        dump(_spatial_path(), load_raw_config())
     if pending_api_keys:
-        save_env_keys(pending_api_keys)
-    return public_config_view()
+        if not _spatial_env().exists():
+            original = env_map()
+            keys = {m['key'] for m in load_raw_config(True)['models'].values()}
+            snapshot = {k: original[k] for k in keys if original.get(k)}
+            if snapshot:
+                save_env_keys(snapshot, _spatial_env())
+            else:
+                _spatial_env().touch()
+        save_env_keys(pending_api_keys, _spatial_env() if spatial else ENV_PATH)
+    dump(_spatial_path() if spatial else CONFIG_PATH, cfg)
+    return public_config_view(spatial)
 
 
-def resolve_model(cfg: dict, model_key: str | None = None) -> tuple[str, dict]:
+def resolve_model(cfg: dict, model_key: str | None = None, *, spatial=False) -> tuple[str, dict]:
     selected = (model_key or cfg.get('activeModel') or '').strip()
     models = cfg.get('models') or {}
     if selected not in models:
         raise ValueError(f'未找到模型配置: {selected or "空"}')
     model = dict(models[selected])
-    env = env_map()
+    env = _project_env(spatial)
     secret = env.get(model['key'], '')
     if not secret:
         raise ValueError(f"未配置环境变量 {model['key']}，请在项目根目录 .env 中填写密钥")
@@ -420,11 +460,23 @@ def send_https(model: dict, body: bytes, timeout: int, control: Control, meta: d
     if url.scheme != 'https':
         raise ValueError('模型地址必须使用 HTTPS')
     conn = http.client.HTTPSConnection(url.hostname, url.port, timeout=min(timeout, 15))
+    # Local durations only. No request content is recorded. Response headers on
+    # non-streaming endpoints may arrive after the model has completed generation.
+    phases = meta['timingMs'] = {}
+    mark = time.monotonic()
+
+    def finish(name):
+        nonlocal mark
+        now = time.monotonic()
+        phases[name] = round((now - mark) * 1000)
+        mark = now
+
     sock = None
     try:
         control.check()
         meta['stage'] = 'connect'
         conn.connect()
+        finish('connect')
         sock = conn.sock
         with control.lock:
             control.check()
@@ -456,6 +508,7 @@ def send_https(model: dict, body: bytes, timeout: int, control: Control, meta: d
                     if not prefix:
                         raise ConnectionResetError('TLS EOF')
                     response = EarlyResponse(sock, prefix)
+                    finish('upload')
                     response.begin()
                     break
             chunk = body[i:i + 32768]
@@ -463,14 +516,18 @@ def send_https(model: dict, body: bytes, timeout: int, control: Control, meta: d
             meta['sentBytes'] += len(chunk)
         else:
             meta['stage'] = 'response'
+            finish('upload')
             response = conn.getresponse()
+        finish('waitForHeaders')
         with response:
             meta.update(
                 stage='read',
                 http=response.status,
                 requestId=response.getheader('X-Request-Id') or response.getheader('X-Tt-Logid'),
             )
-            return response.status, response.read()
+            data = response.read()
+            finish('readBody')
+            return response.status, data
     finally:
         with control.lock:
             control.sockets.discard(sock)
@@ -551,12 +608,25 @@ def _extract_response_text(data: dict) -> str:
     raise ValueError('模型未返回候选内容')
 
 
-def extract_json_object(data: dict) -> dict:
+def extract_json_object(data: dict, *, strict=False) -> dict:
     content = _extract_response_text(data).strip()
     content = re.sub(r'^<think>.*?</think>\s*', '', content, flags=re.S)
     fence = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', content, flags=re.S | re.I)
     if fence:
         content = fence.group(1).strip()
+    if strict:
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError('模型 JSON 字段重复，已拦截')
+            return obj
+        try:
+            obj = json.loads(content, object_pairs_hook=unique)
+        except json.JSONDecodeError as exc:
+            raise ValueError('模型 JSON 不完整或含额外内容') from exc
+        if not isinstance(obj, dict):
+            raise ValueError('必须返回单一 JSON 对象')
+        return obj
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError:
@@ -730,11 +800,13 @@ def call_single_model(
     card_count: int,
     control: Control | None = None,
     transport=send_https,
+    strict_json=False,
+    spatial=False,
 ) -> dict:
     """Invoke the configured single model once (with bounded retry on transient failures only)."""
     ctrl = control or Control()
     ctrl.check()
-    selected_key, model = resolve_model(cfg, model_key)
+    selected_key, model = resolve_model(cfg, model_key, spatial=spatial)
 
     if any(isinstance(p, dict) and p.get('type') in ('video_url', 'input_audio', 'audio_url', 'input_video') for p in dynamic_parts):
         raise ValueError('禁止向模型发送视频或音频文件')
@@ -788,6 +860,7 @@ def call_single_model(
         meta = {
             'requestId': None,
             'clientRequestId': safe_req,
+            'project': 'spatial' if spatial else 'quality',
             'attempt': attempt,
             'modelKey': selected_key,
             'model': model['id'],
@@ -842,7 +915,7 @@ def call_single_model(
                 retryable = code in RETRYABLE_HTTP
                 raise ValueError(f'模型请求失败 (HTTP {code}): {detail}')
 
-            parsed = extract_json_object(data)
+            parsed = extract_json_object(data, strict=strict_json)
             meta['stage'] = 'complete'
             return {
                 'parsed': parsed,

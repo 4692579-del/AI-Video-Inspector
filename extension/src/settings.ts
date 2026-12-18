@@ -1,3 +1,5 @@
+import { reportSections, type ReportSection } from './spatial/view'
+import type SpatialBook from '../../rules/spatial.json'
 import { saveApiConsent } from './drafts'
 import { createModelIconEl, getModelIconPath } from './modelIcons'
 import type { QuestionDraft } from './protocol'
@@ -8,6 +10,7 @@ import {
   isGptThinkingModel,
 } from './thinkingControl'
 import {
+  backendPost, getSpatialConfig, saveSpatialConfig,
   getConfigApi,
   getRulesApi,
   getStatsApi,
@@ -26,7 +29,14 @@ export interface RuleCategory {
 export interface SettingsCallbacks {
   getConsent: () => boolean
   setConsent: (v: boolean) => void
-  getActiveDraft: () => QuestionDraft | null
+  getActiveDraft: () => Pick<QuestionDraft, 'frameOffsetOverride'> | null
+  spatial?: {
+    readonly preferences: { allowed: boolean; host: string; offset: 0 | 1 | null; video?: string; locked: boolean }
+    loadRules(): Promise<void>
+    displayReady: Promise<void>
+    sectionVisible(key: ReportSection): boolean
+    setSectionVisible(key: ReportSection, show: boolean): void
+  }
   onFrameOffsetChanged: (val: 0 | 1 | null) => void
   onConfigUpdated: (cfg: any) => void
   onRulesUpdated: (rules: RuleCategory[]) => void
@@ -40,6 +50,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 }
 
 export function initSettingsController(container: HTMLElement, callbacks: SettingsCallbacks) {
+  const spatial = callbacks.spatial
+  const project = spatial ? 'spatial' : 'quality'
+  const envFile = spatial ? '.env.spatial' : '.env'
+  const save = spatial ? saveSpatialConfig : saveConfigApi
+  let generation = 0
   let activeTab = 'models'
   let cachedConfig: any = null
   let editingModelSlug = ''
@@ -73,7 +88,9 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
   }
 
   async function renderTab(tab: string) {
+    const seq = ++generation
     activeTab = tab
+    container.scrollTop = 0
     document.querySelectorAll<HTMLButtonElement>('.settings-tabs .tab-btn').forEach(btn => {
       const isActive = btn.dataset.tab === tab
       btn.classList.toggle('active', isActive)
@@ -87,17 +104,22 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
       else if (tab === 'costs') await renderCostsTab()
       else if (tab === 'prefs') renderPrefsTab()
     } catch (err: any) {
+      if (seq !== generation) return
       const box = el('div', 'settings-card')
       box.append(
         el('h3', '', '无法连接本地服务'),
         el('div', 'inline-error', err?.message || String(err)),
       )
-      container.replaceChildren(box)
+      if (tab === 'rules' && spatial && container.querySelector('.pe-display-settings')) container.lastElementChild?.replaceWith(box)
+      else container.replaceChildren(box)
     }
   }
 
   async function renderModelsTab() {
-    cachedConfig = await getConfigApi()
+    const seq = generation
+    const loaded = await (spatial ? getSpatialConfig() : getConfigApi())
+    if (seq !== generation) return
+    cachedConfig = loaded
     callbacks.onConfigUpdated(cachedConfig)
     const models: Record<string, any> = cachedConfig.models || {}
     const slugs = Object.keys(models)
@@ -121,6 +143,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     activeIconImg.alt = ''
     activeIconImg.setAttribute('aria-hidden', 'true')
     const activeSelect = el('select')
+    activeSelect.setAttribute('aria-label', spatial ? '空间模型' : '视频质量模型')
     for (const slug of slugs) {
       const m = models[slug]
       const keyState = m.keyConfigured ? '✓密钥就绪' : `⚠未配 ${m.key}`
@@ -188,7 +211,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
         levels.includes('default') ? '自定义模型需支持 reasoning_effort，未确认时请沿用原配置。' :
         '按模型独立保存。提高思考程度可能增加耗时和费用。'
       if (model && !model.keyConfigured && model.key) {
-        activeKeyHint.textContent = `⚠ 尚未配置 ${model.key}，可在下方「模型库管理」选中该模型直接填写并保存至本机 .env。`
+        activeKeyHint.textContent = `⚠ 尚未配置 ${model.key}，可在下方「模型库管理」选中该模型直接填写并保存至本机 ${envFile}。`
         activeKeyHint.hidden = false
       } else {
         activeKeyHint.hidden = true
@@ -254,7 +277,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
       effort.disabled = true
       settingsGptSlider.setDisabled(true)
       try {
-        cachedConfig = await saveConfigApi({
+        cachedConfig = await save({
           activeModel: activeSelect.value,
           thinkingLevels: Object.fromEntries(pending),
           timeout: Number(timeoutInput.value),
@@ -293,7 +316,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     const addModelBtn = el('button', 'secondary-btn', '+ 新增模型')
     addModelBtn.onclick = () => {
       editingModelSlug = '__new__'
-      void renderModelsTab()
+      void renderTab('models')
     }
     headRow.append(addModelBtn)
     editorCard.append(headRow)
@@ -316,7 +339,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     }
     pickSelect.onchange = () => {
       editingModelSlug = pickSelect.value
-      void renderModelsTab()
+      void renderTab('models')
     }
     pickSelectWrap.append(pickSelect)
     pickItem.append(pickSelectWrap)
@@ -356,7 +379,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     if (!isNew) slugInp.readOnly = true
     const labelInp = mkInput('显示名称', current.label || '', false, '如 GPT-6.2 Sol')
     const idInp = mkInput('服务端 Model ID', current.id || '', false, '如 gpt-6.2-sol')
-    const keyInp = mkInput('.env 密钥变量名', current.key || 'APINEBULA_API_KEY', false, '如 APINEBULA_API_KEY')
+    const keyInp = mkInput(envFile + ' 密钥变量名', current.key || 'APINEBULA_API_KEY', false, '如 APINEBULA_API_KEY')
 
     const apiSecHead = el('div', 'settings-subhead form-item full', '接口协议与本地密钥')
     grid.append(apiSecHead)
@@ -369,7 +392,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     const apiKeyLabel = el(
       'label',
       '',
-      `API Key（仅写入本机 .env，不存入扩展 · ${curKeyOk ? '✓当前已配置，留空保持不变' : '⚠当前未配置'}）`,
+      `API Key（仅写入本机 ${envFile}，不存入扩展 · ${curKeyOk ? '✓当前已配置，留空保持不变' : '⚠当前未配置'}）`,
     )
     const apiKeyInp = el('input')
     apiKeyInp.id = 'modelApiKeyInput'
@@ -377,8 +400,8 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     apiKeyInp.autocomplete = 'new-password'
     apiKeyInp.spellcheck = false
     apiKeyInp.placeholder = curKeyOk
-      ? '已配置（输入新密钥并点击保存可覆盖本机 .env）'
-      : `请输入 ${curEnvKey || 'API'} Key（仅保存在本地后端 .env）`
+      ? '已配置（输入新密钥并点击保存可覆盖本机 ' + envFile + '）'
+      : `请输入 ${curEnvKey || 'API'} Key（仅保存在本地后端 ${envFile}）`
     apiKeyLabel.htmlFor = apiKeyInp.id
     apiKeyBox.append(apiKeyLabel, apiKeyInp)
     grid.append(apiKeyBox)
@@ -475,7 +498,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
           imageDetail: detailSel.value || '',
           imageEdge: modelEdgeInp.value.trim() !== '' ? Number(modelEdgeInp.value) : '',
         }
-        cachedConfig = await saveConfigApi({
+        cachedConfig = await save({
           models: nextModels,
           activeModel: isNew ? slug : cachedConfig.activeModel,
           ...(rawSecret && envKeyName ? { apiKeys: { [envKeyName]: rawSecret } } : {}),
@@ -483,7 +506,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
         apiKeyInp.value = ''
         callbacks.onConfigUpdated(cachedConfig)
         editingModelSlug = slug
-        await renderModelsTab()
+        if (seq === generation) await renderModelsTab()
       } catch (e: any) {
         editorNotice.dataset.tone = 'error'
         editorNotice.textContent = e?.message || String(e)
@@ -500,13 +523,13 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
         const nextModels = { ...models }
         delete nextModels[editingModelSlug]
         const fallback = Object.keys(nextModels)[0]
-        cachedConfig = await saveConfigApi({
+        cachedConfig = await save({
           models: nextModels,
           activeModel: cachedConfig.activeModel === editingModelSlug ? fallback : cachedConfig.activeModel,
         })
         callbacks.onConfigUpdated(cachedConfig)
         editingModelSlug = cachedConfig.activeModel
-        await renderModelsTab()
+        if (seq === generation) await renderModelsTab()
       }
       btnRow.append(delModelBtn)
     }
@@ -516,9 +539,42 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     container.replaceChildren(wrap)
   }
 
+  async function spatialRules() {
+    const book = await backendPost<typeof SpatialBook>('/spatial/rules')
+    const categories: RuleCategory[] = Object.entries(book.refs).map(([id,ref]) => {
+      const example = 'example' in ref && ref.example ? '\n原例　' + ref.example : ''
+      return { id, dimension: '', subtype: ref.location, allowedSeverities: ['条款'],
+        standards: { '条款': ref.quote + example } }
+    })
+    categories.push({ id: '人工', dimension: '', subtype: '人工核对项与案例',
+      allowedSeverities: ['说明'], standards: { '说明': [...book.manual,
+        ...book.cases.map(c => c.location + ' · PDF 第' + c.page + '页 · ' + c.purpose)].join('\n') } })
+    return { title: book.title, version: book.version, count: categories.length, categories }
+  }
+
   async function renderRulesTab() {
-    const data = await getRulesApi()
-    callbacks.onRulesUpdated(data.categories || [])
+    const seq = generation
+    if (spatial) {
+      await spatial.displayReady
+      if (seq !== generation) return
+      const display = el('section', 'settings-card pe-display-settings')
+      display.append(el('h3', '', '结果显示设置'),
+        el('div', 'section-hint', '仅控制显示，不影响 AI 生成。重新开启即可查看已有内容。'))
+      for (const key of Object.keys(reportSections) as ReportSection[]) {
+        const label = el('label','audio-toggle-wrap pe-section-switch')
+        const toggle = el('input','audio-toggle-input')
+        toggle.type = 'checkbox'
+        toggle.setAttribute('role','switch')
+        toggle.checked = spatial.sectionVisible(key)
+        toggle.onchange = () => spatial.setSectionVisible(key,toggle.checked)
+        label.append(el('span','',reportSections[key]),toggle,el('span','audio-toggle-track'))
+        display.append(label)
+      }
+      container.replaceChildren(display,el('div','settings-card','正在读取规则…'))
+    }
+    const data = spatial ? await spatialRules() : await getRulesApi()
+    if (seq !== generation) return
+    if (!spatial) callbacks.onRulesUpdated(data.categories || [])
 
     const card = el('section', 'settings-card')
     const bar = el('div', 'section-bar')
@@ -531,9 +587,14 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
       rebuildBtn.disabled = true
       rebuildBtn.textContent = '正在解析 DOCX…'
       try {
-        const fresh = await rebuildRulesApi()
-        callbacks.onRulesUpdated(fresh.categories || [])
-        await renderRulesTab()
+        if (spatial) {
+          await backendPost('/spatial/rules/rebuild')
+          await spatial.loadRules()
+        } else {
+          const fresh = await rebuildRulesApi()
+          callbacks.onRulesUpdated(fresh.categories || [])
+        }
+        if (seq === generation) await renderRulesTab()
       } catch (e: any) {
         notice.dataset.tone = 'error'
         notice.textContent = e?.message || String(e)
@@ -548,7 +609,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     const metaLine = el(
       'div',
       'section-hint',
-      `共 ${data.count} 条合法分类规则 · 版本摘要 ${(data.version || '').slice(0, 12)} · 程序强制校验合法组合`,
+      spatial ? `${data.version} · 空间条款、判定示例与人工核对项` : `共 ${data.count} 条合法分类规则 · 版本摘要 ${(data.version || '').slice(0, 12)} · 程序强制校验合法组合`,
     )
 
     const searchInp = el('input', 'rules-search-input')
@@ -583,7 +644,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
         chevPath.setAttribute('stroke-linejoin', 'round')
         chevSvg.append(chevPath)
 
-        const fullName = `${cat.dimension}-${cat.subtype}`
+        const fullName = spatial ? cat.subtype : `${cat.dimension}-${cat.subtype}`
         const nameSpan = el('span', 'rule-name-text', fullName)
         nameSpan.title = `${cat.id} · ${fullName}`
         mainWrap.append(
@@ -613,11 +674,14 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     renderFiltered('')
 
     card.append(bar, metaLine, searchInp, notice, listEl)
-    container.replaceChildren(card)
+    if (spatial) container.lastElementChild?.replaceWith(card)
+    else container.replaceChildren(card)
   }
 
   async function renderCostsTab() {
-    const stats = await getStatsApi(selectedStatsDate || undefined)
+    const seq = generation
+    const stats = await getStatsApi(project, selectedStatsDate || undefined)
+    if (seq !== generation) return
     const todayKey = String(stats.today || localTodayKey())
     const yesterdayKey = shiftDateKey(todayKey, -1)
     const activeDate = String(stats.selectedDate || selectedStatsDate || '')
@@ -625,9 +689,9 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
 
     const card = el('section', 'settings-card')
     const bar = el('div', 'section-bar')
-    bar.append(el('h3', '', 'Token 用量与费用统计'))
+    bar.append(el('h3', '', spatial ? '空间一致性 · 用量与费用' : '视频质量 · 用量与费用'))
     const refreshBtn = el('button', 'ghost-btn', '刷新统计')
-    refreshBtn.onclick = () => void renderCostsTab()
+    refreshBtn.onclick = () => void renderTab('costs')
     bar.append(refreshBtn)
 
     const dateBar = el('div', 'stats-date-bar')
@@ -640,7 +704,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
       btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false')
       btn.onclick = () => {
         selectedStatsDate = targetDate
-        void renderCostsTab()
+        void renderTab('costs')
       }
       seg.append(btn)
     }
@@ -656,7 +720,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     dateInput.setAttribute('aria-label', '选择日期查看当日用量与费用')
     dateInput.onchange = () => {
       selectedStatsDate = dateInput.value.trim()
-      void renderCostsTab()
+      void renderTab('costs')
     }
     dateBar.append(seg, dateInput)
 
@@ -692,7 +756,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
         clearBtn.type = 'button'
         clearBtn.onclick = () => {
           selectedStatsDate = ''
-          void renderCostsTab()
+          void renderTab('costs')
         }
         dailyHead.append(clearBtn)
       } else {
@@ -714,7 +778,7 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
           : `查看 ${dayKey} 明细（成功 ${d.succeededRequests || 0} / 总计 ${d.totalRequests || 0}）`
         tr.onclick = () => {
           selectedStatsDate = isRowActive ? '' : dayKey
-          void renderCostsTab()
+          void renderTab('costs')
         }
         const dateTd = el('td', 'mono date-cell')
         dateTd.append(el('span', '', dayKey))
@@ -822,16 +886,18 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     const consentLabel = el('label', 'consent-bar')
     const cb = el('input')
     cb.type = 'checkbox'
+    const prefs = spatial?.preferences
     cb.checked = callbacks.getConsent()
     cb.onchange = () => {
       callbacks.setConsent(cb.checked)
-      void saveApiConsent(cb.checked)
+      if (!spatial) void saveApiConsent(cb.checked)
     }
     consentLabel.append(
       cb,
       el(
         'span',
         '',
+        prefs ? '允许空间标注在生成时将参考文案、问题描述、时间、选定帧及空间规则发送至所选模型服务' + (prefs.host ? '（当前为 ' + prefs.host + '）' : '') + '。此设置适用于所有题目和模型。' :
         '已确认公司允许将人工选定的视频佐证帧图片、问题描述、必要 UP 提示词及标注规则发送至所配置的外部大模型 API 处理。队列名称、任务 ID、Batch ID、本题链接、总题数、质检人及完整视频文件始终保留在本机，绝不外发。',
       ),
     )
@@ -840,6 +906,10 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     const offsetItem = el('div', 'form-item full')
     offsetItem.append(el('label', '', '当前题目网页帧编号起始基准（插件默认根据网页播放器时间与 PTS 自动核实）'))
     const offsetSel = el('select')
+    if (prefs) {
+      offsetSel.disabled = prefs.locked
+      offsetItem.append(el('div','section-hint', prefs.video ? '当前为 ' + prefs.video + '视频，取帧后锁定基准。' : '暂无可校准的视频'))
+    }
     const curOv = draft?.frameOffsetOverride ?? null
     offsetSel.add(new Option('自动核实网页帧索引与视频 PTS 时间戳（推荐）', 'auto', false, curOv === null))
     offsetSel.add(new Option('强制按 0 起始帧号解释（网页第 0 帧 = 视频首帧）', '0', false, curOv === 0))
@@ -854,11 +924,13 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
     container.replaceChildren(card)
   }
 
-  document.querySelectorAll<HTMLButtonElement>('.settings-tabs .tab-btn').forEach(btn => {
-    btn.onclick = () => void renderTab(btn.dataset.tab || 'models')
-  })
-
   return {
-    open: (tab = activeTab) => renderTab(tab),
+    close() { generation++ },
+    open(tab = activeTab) {
+      document.querySelectorAll<HTMLButtonElement>('.settings-tabs .tab-btn').forEach(btn => {
+        btn.onclick = () => void renderTab(btn.dataset.tab || 'models')
+      })
+      return renderTab(tab)
+    },
   }
 }

@@ -353,6 +353,15 @@ html, body {
   color: var(--ink);
 }
 
+.qwen-credit {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
 .up-prompt-body {
   max-height: 260px;
   overflow-y: auto;
@@ -1451,6 +1460,65 @@ textarea:focus {
 .gpt-thinking-slider.is-dragging .gpt-thinking-fill {
   transition: opacity 100ms ease;
 }
+.gpt-thinking-particle { display: none }
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-fill {
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(110deg, #344ac6, #655df1 43%, #9355f4 74%, #4636bf);
+}
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-fill::before,
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-fill::after {
+  content: "";
+  position: absolute;
+  inset: -70% -25%;
+}
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-fill::before {
+  background:
+    radial-gradient(ellipse 26% 68% at 23% 52%, #a5baff, transparent),
+    radial-gradient(ellipse 31% 72% at 68% 44%, #511aa8, transparent);
+  animation: gpt-max-tide 8.2s ease-in-out infinite;
+}
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-fill::after {
+  background: radial-gradient(ellipse 31% 61% at center, #dfbaff, #ae8dffaa 47%, transparent);
+  animation: gpt-max-glow 6.4s ease-in-out infinite;
+}
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-dots { visibility: hidden }
+.gpt-thinking-slider[data-level="max"] .gpt-thinking-particle {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  width: var(--size);
+  height: var(--size);
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 0 2px #fff6;
+  opacity: .65;
+  animation-name: gpt-max-drift;
+  animation-iteration-count: infinite;
+  animation-timing-function: ease-in-out;
+}
+@keyframes gpt-max-tide {
+  0%, 100% { transform: translate(-13%, 18%); opacity: .22 }
+  45% { transform: translate(9%, -10%); opacity: .95 }
+  75% { transform: translate(-4%, -22%); opacity: .65 }
+}
+@keyframes gpt-max-glow {
+  0%, 100% { transform: translate(11%, -8%); opacity: .73 }
+  30% { transform: translate(15%, 29%); opacity: .26 }
+  61% { transform: translate(-22%, 1%); opacity: .85 }
+  83% { transform: translate(-6%, -24%); opacity: .55 }
+}
+@keyframes gpt-max-drift {
+  0%, 100% { transform: translate(calc(-1 * var(--drift)), 0); opacity: .36 }
+  27% { transform: translate(0, -7px); opacity: .73 }
+  51% { transform: translate(var(--drift), -1px); opacity: .52 }
+  78% { transform: translate(1px, 6px); opacity: .84 }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gpt-thinking-slider[data-level="max"] .gpt-thinking-fill::before,
+  .gpt-thinking-slider[data-level="max"] .gpt-thinking-fill::after,
+  .gpt-thinking-slider[data-level="max"] .gpt-thinking-particle { animation-name: none }
+}
 .gpt-thinking-dots {
   position: absolute;
   inset: 0;
@@ -1534,7 +1602,7 @@ textarea:focus {
   border-color: var(--success-border);
   color: var(--success);
 }
-#runFeedback:not([data-tone="error"]) {
+#runFeedback:not([data-tone="error"]), #peFooter .run-feedback {
   background: transparent;
   border: none;
   color: var(--ink-muted);
