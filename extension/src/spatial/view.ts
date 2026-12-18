@@ -1,3 +1,4 @@
+import { comparisonOptions, included } from './policy'
 import bundled from '../../../rules/spatial.json'
 import { sourceCardId, type Draft, type Decisions, type Pair } from './state'
 
@@ -42,7 +43,7 @@ const names: Record<string, string> = {
   ...Object.fromEntries(Object.entries(bundled.exclude).map(([k,v])=>[k,v.split('：')[0]])),
   OUT:'不满足定义', DUP:'同根重复', Q01:'适用条件待确认', Q02:'播放异常',
 }
-const included = (code:string) => Object.hasOwn(bundled.labels, code)
+
 const state = (code:string) => code.startsWith('Q') ? '待确认' : code==='DUP' ? '同根重复' : '不属于'
 function evidence(book:Book, ids:string[], heading:string) {
   const details = el('details')
@@ -214,14 +215,25 @@ export function editor(d:Draft, data:Decisions, apply:()=>void, cancel:()=>void)
     if(!eligible || data.videos.some(v=>v.items.some(i=>i.ruleId==='Q02'))) return
     const p:Pair={gsb:'',margin:-1,scoreRef:'',reason:'',basis:[],dispute:null}
     const pending=data.videos.some(v=>v.items.some(i=>i.ruleId==='Q01'))
-    const labels=data.videos.map(v=>new Set(v.items.filter(i=>included(i.ruleId)).map(i=>i.ruleId)))
-    const tie=labels[0].size===labels[1].size && [...labels[0]].every(code=>labels[1].has(code))
-    if(tie) pairBox.append(el('small','A/B 问题标签一致，比较时只能选择 GSB 相当、MARGIN 0。','pe-notice'))
-    pairBox.append(el('b',pending?'请核对未决项的影响，可暂缓比较':'重新确认 A/B 相对比较'),
-      row(select('GSB',tie?[['','待确认'],['相当','相当']]:[['','待确认'],['相当','相当'],['A好','A好'],['B好','B好']],'',s=>{p.gsb=s; data.comparison=s?p:null}),
-        select('Margin',[['','分差'],...bundled.margin.slice(0,tie?1:undefined).map((_,i):[string,string]=>[String(i),String(i)])],'',s=>{
-          p.margin=s?Number(s):-1; p.scoreRef='M'+s
-        })),
+    const options=comparisonOptions(data)
+    const margin=select('Margin',[],'',s=>{
+      p.margin=s ? Number(s) : -1
+      p.scoreRef=s ? 'M'+s : ''
+    })
+    function resetMargin(gsb: string) {
+      const values = gsb ? options.margins(gsb) : [...new Set(options.allow.flatMap(options.margins))]
+      margin.replaceChildren(new Option('分差',''), ...values.sort((a,b)=>a-b).map(n=>new Option(String(n),String(n))))
+      p.margin=-1
+      p.scoreRef=''
+    }
+    resetMargin('')
+    pairBox.append(el('small',options.when+'，可选 '+options.allow.join('、'),'pe-notice'),
+      el('b',pending?'请核对未决项的影响，可暂缓比较':'重新确认 A/B 相对比较'),
+      row(select('GSB',[['','待确认'],...options.allow.map((g):[string,string]=>[g,g])],'',s=>{
+        p.gsb=s
+        data.comparison=s?p:null
+        resetMargin(s)
+      }),margin),
       input('','重新填写比较依据',s=>{p.reason=s},true),
       input('','如有争议，写明位置和原因',s=>{p.dispute=s||null}))
   }
@@ -243,7 +255,7 @@ export function editor(d:Draft, data:Decisions, apply:()=>void, cancel:()=>void)
       if(included(i.ruleId)) fields.append(input(i.severity||'','严重程度',s=>{i.severity=s;resetComparison()}),
         input(i.impact||'','影响依据',s=>{i.impact=s;resetComparison()},true))
       if(i.ruleId.startsWith('Q')) fields.append(input(i.confirm||'','待确认事项',s=>{i.confirm=s;resetComparison()}))
-      if(i.ruleId==='DUP') fields.append(select('同根首条',[['','选择首条'],...v.items.slice(0,n).map((x,j):[string,string]=>[x.id,'问题 '+(j+1)])],
+      if(i.ruleId==='DUP') fields.append(select('同根首条',[['','选择首条'],...v.items.slice(0,n).flatMap((x,j):[string,string][]=>included(x.ruleId) && sourceCardId(x)!==sourceCardId(i) ? [[x.id,'问题 '+(j+1)]] : [])],
         i.duplicateOf||'',s=>{i.duplicateOf=s;resetComparison()}))
     }
     card.append(select('修订分类',Object.entries(names).map(([key,value])=>[key,key+' · '+value]),i.ruleId,code=>{

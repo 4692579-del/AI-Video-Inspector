@@ -3,10 +3,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const bundle = await build({
-  stdin: {contents:"export * from './extension/src/spatial/state'; export * from './extension/src/spatial/discovery'",resolveDir:process.cwd()},
+  stdin: {contents:"export * from './extension/src/spatial/state'; export * from './extension/src/spatial/policy'; export * from './extension/src/spatial/discovery'",resolveDir:process.cwd()},
   format:'esm',bundle:true,write:false,
 })
-const {discover,fresh,framePlan,autoTime,payload,addCard,syncPrompts,needsModel} = await import(
+const {scoreOptions,checkComparison,discover,fresh,framePlan,autoTime,payload,addCard,syncPrompts,needsModel} = await import(
   'data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 const snap = {
   status:'READY',questionKey:'test',context:{dataId:'one',taskId:'task',questionUrl:'https://example.invalid/test'},
@@ -99,4 +99,27 @@ test('full original per source, no translated fallback, changes invalidate',()=>
   assert.equal(payload(d)[0].cards[0].description,' 原话 ')
   c.frames=[{cardId:'wrong',videoId:'A'}]
   assert.throws(()=>payload(d), /来源异常/)
+})
+
+test('all spatial label sets enforce the six comparison scenarios in either video order',()=>{
+  const labels=mask=>['S01','S02','S03','S04','S05'].filter((_,i)=>mask & (1<<i))
+  for(let x=0;x<32;x++) for(let y=0;y<32;y++){
+    const a=labels(x),b=labels(y)
+    const expected=x===y ? ['相当'] : !x ? ['A好'] : !y ? ['B好']
+      : a.length+b.length===2 ? ['A好','B好','相当'] : ['A好','B好']
+    const options=scoreOptions([...a,...a],b.reverse())
+    assert.deepEqual(options.allow,expected)
+    for(const g of ['相当','A好','B好']) {
+      assert.deepEqual(options.margins(g),expected.includes(g) ? (g==='相当'?[0]:[1,2,3,4,5]) : [])
+    }
+  }
+  assert.throws(()=>scoreOptions(['无','S01'],[]))
+  assert.throws(()=>scoreOptions([],['无','S02']))
+  const videos=[{id:'B',items:[{ruleId:'E05'}]},{id:'A',items:[{ruleId:'S01'},{ruleId:'DUP'}]}]
+  checkComparison({videos,comparison:{gsb:'B好',margin:1}})
+  const mixed=structuredClone(videos)
+  mixed[1].items.push({ruleId:'无'})
+  assert.throws(()=>checkComparison({videos:mixed,comparison:{gsb:'B好',margin:1}}))
+  for (const margin of [0,6,'1',true]) assert.throws(()=>checkComparison({videos,comparison:{gsb:'B好',margin}}))
+  assert.throws(()=>checkComparison({videos,comparison:{gsb:'相当',margin:0}}))
 })

@@ -1,5 +1,5 @@
 import { reportSections, type ReportSection } from './spatial/view'
-import type SpatialBook from '../../rules/spatial.json'
+import { spatialBook as SpatialBook } from './spatial/policy'
 import { saveApiConsent } from './drafts'
 import { createModelIconEl, getModelIconPath } from './modelIcons'
 import type { QuestionDraft } from './protocol'
@@ -541,11 +541,14 @@ export function initSettingsController(container: HTMLElement, callbacks: Settin
 
   async function spatialRules() {
     const book = await backendPost<typeof SpatialBook>('/spatial/rules')
+    if (JSON.stringify(book)!==JSON.stringify(SpatialBook)) throw Error('空间规则与扩展不一致，请更新后重新加载')
     const categories: RuleCategory[] = Object.entries(book.refs).map(([id,ref]) => {
       const example = 'example' in ref && ref.example ? '\n原例　' + ref.example : ''
       return { id, dimension: '', subtype: ref.location, allowedSeverities: ['条款'],
         standards: { '条款': ref.quote + example } }
     })
+    book.supplement.cases.forEach((c,i)=>categories.push({ id: '补充'+(i+1), dimension: '',
+      subtype: '项目补充 · '+c.ref, allowedSeverities: ['案例'], standards: { '案例': c.text } }))
     categories.push({ id: '人工', dimension: '', subtype: '人工核对项与案例',
       allowedSeverities: ['说明'], standards: { '说明': [...book.manual,
         ...book.cases.map(c => c.location + ' · PDF 第' + c.page + '页 · ' + c.purpose)].join('\n') } })

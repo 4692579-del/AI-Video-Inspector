@@ -17,6 +17,7 @@ from PIL import Image
 sys.path.insert(0, 'backend')
 import server
 import spatial
+import spatial_policy
 from decode import decode, run, digest
 from spatial_guard import audit
 import providers
@@ -48,6 +49,8 @@ def response(videos):
         rows.append(dict(id=v['id'],items=items))
     basis = [i['id'] for r in rows for i in r['items']]
     pair = dict(gsb='相当', margin=0, scoreRef='M0', basis=basis, reason='两侧空间表现相当', dispute=None)
+    if len(rows)==2 and bool(rows[0]['items']) != bool(rows[1]['items']):
+        pair.update(gsb=next(row['id'] for row in rows if not row['items'])+'好',margin=1,scoreRef='M1')
     return dict(videos=rows, comparison=pair if spatial.pair_eligible(videos) else None)
 
 
@@ -331,7 +334,7 @@ class Spatial(unittest.TestCase):
             lib.write_text(json.dumps(dict(BOOK,refs={})),encoding='utf8')
             self.assertEqual(spatial.snapshot()[0],BOOK)
             self.assertEqual(json.loads(lib.read_text(encoding='utf8')),BOOK)
-            self.assertEqual(spatial.dispatch_spatial(self.root,'/spatial/rules/rebuild',{}),BOOK)
+            self.assertEqual(spatial.dispatch_spatial(self.root,'/spatial/rules/rebuild',{}),dict(BOOK,supplement=spatial_policy.load_policy()))
             for which in ('SOURCE','PDF'):
                 bad=self.root/which
                 with patch.object(word,which,bad):
@@ -370,6 +373,10 @@ class Spatial(unittest.TestCase):
         self.assertEqual(sent['reasoning']['effort'], 'low')
         self.assertTrue(sent['prompt_cache_key'])
         content = sent['input'][0]['content']
+        trace = res['fingerprints']
+        self.assertEqual([i['jpeg'] for i in trace['images']],
+                         [hashlib.sha256(base64.b64decode(p['image_url'].split(',')[1])).hexdigest()
+                          for p in content if p['type']=='input_image'])
         pictures = [Image.open(io.BytesIO(base64.b64decode(p['image_url'].split(',')[1])))
                     for p in content if p['type'] == 'input_image']
         self.assertEqual(len(pictures), 2)
@@ -386,6 +393,31 @@ class Spatial(unittest.TestCase):
             with patch.dict(frame, change), self.assertRaises(ValueError):
                 self.generate()
         self.assertEqual(len(self.calls), 1)
+
+        # Capture final bytes after each native adapter, including its actual image representation.
+        for key, model in self.cfg['models'].items():
+            sent_images=[]
+            def capture(m, body, *args):
+                payload=json.loads(body)
+                fmt=model['apiFormat']
+                if fmt=='responses':
+                    sent_images.extend(p['image_url'].split(',')[1] for p in payload['input'][0]['content']
+                                       if p['type']=='input_image')
+                elif fmt=='gemini_native':
+                    sent_images.extend(p['inlineData']['data'] for p in payload['contents'][0]['parts']
+                                       if 'inlineData' in p)
+                else:
+                    sent_images.extend(p['source']['data'] for p in payload['messages'][0]['content']
+                                       if p['type']=='image')
+                self.assertEqual(args[-1]['fingerprints']['body'],hashlib.sha256(body).hexdigest())
+                return 200,json.dumps(dict(output_text=json.dumps(alias(response(self.vs))))).encode()
+            with self.subTest(model=key),patch.dict(self.policy,model=key,endpoint=model['url']),patch(
+                    'providers.env_map',return_value={model['key']:'test-only'}):
+                actual=spatial.generate(self.root,self.req,Control(),capture)['fingerprints']
+                self.assertEqual(len(sent_images),2)
+                self.assertEqual(actual['facts'],trace['facts'])
+                self.assertEqual([i['jpeg'] for i in actual['images']],
+                                 [hashlib.sha256(base64.b64decode(j)).hexdigest() for j in sent_images])
 
         with patch.dict(self.vs[0],seed='b'*64),self.assertRaises(ValueError): self.generate()
         (folder/'frames.json').write_bytes(b'{}')
@@ -426,8 +458,7 @@ class Spatial(unittest.TestCase):
         audit(self.vs, raw, spatial.pair_eligible(self.vs), REFS)
 
     def test_matching_labels_force_tie(self):
-        self.assertIn('A/B 问题标签一致', PREFIX)
-        self.assertIn('gsb="相当"、margin=0、scoreRef="M0"', PREFIX)
+        self.assertIn('双方都有且标签集合完全相同：仅允许 相当 + 0', PREFIX)
         for v in self.vs:
             problem(v)
             problem(v)
@@ -440,9 +471,9 @@ class Spatial(unittest.TestCase):
         for winner in ('A好','B好'):
             bad = deepcopy(raw)
             bad['comparison'].update(gsb=winner,margin=2,scoreRef='M2')
-            with self.assertRaisesRegex(ValueError,'问题标签一致'):
+            with self.assertRaisesRegex(ValueError,'标签集合完全相同'):
                 spatial.checked_report(self.root,self.req,bad,{},BOOK,PH)
-            with self.assertRaisesRegex(ValueError,'问题标签一致'):
+            with self.assertRaisesRegex(ValueError,'标签集合完全相同'):
                 spatial.verify(self.root,dict(self.req,report=report,decisions=bad),True)
             old = dict(report, promptHash=spatial.PRE_LABEL_TIE_PROMPT_HASH)
             old.pop('seal')
@@ -453,10 +484,98 @@ class Spatial(unittest.TestCase):
                 if decisions is raw:
                     self.assertEqual(spatial.verify(self.root,req),signed)
                 else:
-                    with self.assertRaisesRegex(ValueError,'问题标签一致'):
+                    with self.assertRaisesRegex(ValueError,'标签集合完全相同'):
                         spatial.verify(self.root,req)
             bad['videos'][1]['items'][1].update(ruleId='S02',refs=['S02'])
             self.audit(bad)
+
+    def test_live_reads_spatial_config_without_network(self):
+        import spatial_live
+        with patch.object(sys,'argv',['spatial_live.py','--allow-paid-sol','0']), patch.object(
+                providers,'load_raw_config',side_effect=RuntimeError('config only')) as read:
+            with self.assertRaisesRegex(RuntimeError,'config only'):
+                spatial_live.main()
+            read.assert_called_once_with(spatial=True)
+
+    def test_all_label_sets(self):
+        subsets = [[f'S{i+1:02}' for i in range(5) if mask & (1 << i)] for mask in range(32)]
+        for a in subsets:
+            for b in subsets:
+                expected = ['相当'] if a == b else ['A好'] if not a else ['B好'] if not b else (
+                    ['A好','B好','相当'] if len(a)+len(b)==2 else ['A好','B好'])
+                _, scores = spatial_policy.allowed_scores(a+a, b[::-1])
+                self.assertEqual(scores, {g: [0] if g=='相当' else [1,2,3,4,5] for g in expected})
+
+    def test_complete_whitelist(self):
+        for left,right,allowed in [('', '', 'T'), ('','12','A'), ('12','','B'),
+                                   ('12','211','T'),('11','2','ABT'), ('12','2','AB'),
+                                   ('1','23','AB'), ('23','45','AB'), ('13','23','AB')]:
+            self.vs[:] = [video('B'),video('A')]
+            for v, codes in zip(self.vs,(right,left)):
+                for _ in codes: problem(v)
+            raw=response(self.vs)
+            for row,codes in zip(raw['videos'],(right,left)):
+                for i,digit in zip(row['items'],codes):
+                    code='S0'+digit
+                    i.update(ruleId=code,refs=[code])
+            for letter,gsb in [('A','A好'),('B','B好'),('T','相当'),('X','无')]:
+                for m in (-1,0,1,2,3,4,5,6,False,True,1.0,'1',None):
+                    with self.subTest(left=left,right=right,gsb=gsb,margin=m):
+                        raw['comparison'].update(gsb=gsb,margin=m,scoreRef=f'M{m}')
+                        if letter in allowed and type(m) is int and m in ([0] if letter=='T' else range(1,6)):
+                            self.audit(raw)
+                        else:
+                            with self.assertRaises(ValueError): self.audit(raw)
+        for a,b in [(['无','S01'],[]),([],['S02','无'])]:
+            with self.assertRaises(ValueError): spatial_policy.allowed_scores(a,b)
+
+    def test_supplement_and_fingerprints(self):
+        policy=spatial_policy.load_policy()
+        self.assertEqual(len(policy['cases']),8)
+        for c in policy['cases']: self.assertIn(c['text'],PREFIX)
+        for row in policy['matrix'].values():
+            self.assertIn(row['when']+'：仅允许 '+' 或 '.join(
+                g+' + '+('0' if g=='相当' else '1/2/3/4/5') for g in row['allow']), PREFIX)
+        self.assertEqual(hashlib.sha256(PREFIX.encode()).hexdigest(),PH)
+        self.assertNotEqual(PH,spatial.PRE_SUPPLEMENT_PROMPT_HASH)
+        card=problem(self.vs[0])
+        first=self.generate()
+        trace=first['fingerprints']
+        self.assertEqual(trace['body'],hashlib.sha256(json.dumps(self.calls[0],ensure_ascii=False).encode()).hexdigest())
+        saved=json.loads(next((self.root/'ledger').glob('*.usage.json')).read_text(encoding='utf8'))
+        self.assertEqual(saved['fingerprints'],trace)
+        self.assertEqual(trace,self.generate()['fingerprints'])
+        with patch.dict(card,id='other-id'):
+            self.assertEqual(trace,self.generate()['fingerprints'])
+        with patch.dict(card,timeRange='2秒'):
+            changed=self.generate()['fingerprints']
+            self.assertNotEqual(trace['facts'],changed['facts'])
+            self.assertNotEqual(trace['body'],changed['body'])
+        with patch.dict(self.policy,thinking='high'):
+            changed=self.generate()['fingerprints']
+            self.assertEqual(trace['facts'],changed['facts'])
+            self.assertEqual(trace['protocol'],changed['protocol'])
+            self.assertNotEqual(trace['body'],changed['body'])
+        for key in ('facts','protocol','body','images'):
+            with patch.dict(trace,{key:'tampered'}), self.assertRaises(ValueError):
+                spatial.verify(self.root,dict(self.req,report=first))
+        path=self.root/'supplement.json'
+        with patch.object(spatial_policy,'SOURCE',path):
+            with self.assertRaisesRegex(ValueError,'补充规则'): self.generate()
+            policy['cases'][0]['text']='改写'
+            path.write_text(json.dumps(policy),encoding='utf8')
+            with self.assertRaisesRegex(ValueError,'补充规则'): spatial.snapshot(force=True)
+            with self.assertRaisesRegex(ValueError,'补充规则'): spatial.verify(self.root,dict(self.req,report=first))
+
+    def test_same_card_dup(self):
+        card=problem(self.vs[0],'穿墙，悬空')
+        raw=response(self.vs)
+        items=raw['videos'][0]['items']
+        items[0].update(id=card['id']+'.1',observation='穿墙')
+        items.append(dict(items[0],id=card['id']+'.2',observation='悬空',ruleId='DUP',
+                          refs=['ROOT'],duplicateOf=items[0]['id'],severity=None,impact=None))
+        raw['comparison']['basis']=[items[0]['id']]
+        with self.assertRaisesRegex(ValueError,'其他卡片'): self.audit(raw)
 
     def test_score_matrix_no_local_rescoring(self):
         for v in self.vs: problem(v)
@@ -602,7 +721,7 @@ class Spatial(unittest.TestCase):
         revised=verify(True)
         self.assertEqual(revised['decisions'],new)
         self.assertNotEqual(revised['seal'],r['seal'])
-        self.assertEqual(r['decisions']['comparison']['margin'],0)
+        self.assertEqual(r['decisions']['comparison']['margin'],1)
         with patch.dict(new['comparison'],margin=6),self.assertRaisesRegex(ValueError,REFS['D2']['quote']):
             confirm()
             verify(True)

@@ -1,5 +1,6 @@
 """Independent contract and final score checks. Reject contradictions. Never compute or overwrite a model score."""
 import re
+from spatial_policy import allowed_scores
 from spatial_rules import LABELS, OTHER
 
 ITEM = 'id observation description ruleId analysis reason contrast refs upQuote upEffect confirm duplicateOf severity impact'
@@ -52,7 +53,8 @@ def check_item(i, up, prior, refs):
     else:
         require(i['confirm'] is None, '确认事项与归属矛盾')
     if code == 'DUP':
-        require(nonempty(i['duplicateOf']) and i['duplicateOf'] in prior, 'ROOT 同根引用必须指向本视频更早的独立空间问题')
+        require(nonempty(i['duplicateOf']) and i['duplicateOf'] in prior
+                and i['duplicateOf'].partition('.')[0] != i['id'].partition('.')[0], 'ROOT 同根引用必须指向本视频更早的其他卡片中的独立空间问题')
     else:
         require(i['duplicateOf'] is None, '非重复项不能指向其他问题')
     if code in LABELS:
@@ -114,7 +116,7 @@ def audit(videos, raw, eligible, refs):
     exact(raw, 'videos comparison')
     rows = raw['videos']
     require(isinstance(rows, list) and len(rows) == len(videos), 'D3 视频数不符')
-    counted, affected, unresolved = set(), {}, set()
+    counted, unresolved = set(), set()
     labels = {}
     for v, row in zip(videos, rows):
         exact(row, 'id items')
@@ -133,7 +135,6 @@ def audit(videos, raw, eligible, refs):
             if item['ruleId'].startswith('Q'):
                 unresolved.add(item['ruleId'])
         counted.update(prior)
-        affected[vid] = prior
         labels[vid] = {item['ruleId'] for item in row['items'] if item['ruleId'] in LABELS}
     pair = raw['comparison']
     if not eligible or 'Q02' in unresolved:
@@ -143,10 +144,9 @@ def audit(videos, raw, eligible, refs):
         return
     exact(pair, 'gsb margin scoreRef basis reason dispute')
     g, m, basis = pair['gsb'], pair['margin'], pair['basis']
-    require(type(m) is int and 0 <= m <= 5, f'D2 Margin {m!r} 必须是 0–5 的整数')
-    require(g in ('相当','A好','B好') and (g == '相当') == (m == 0), f'D2 GSB {g!r} 与 Margin {m} 矛盾或选项非法')
-    if labels['A'] == labels['B']:
-        require(g == '相当' and m == 0, 'A/B 问题标签一致，必须判为平局（GSB 相当，MARGIN 0）')
+    scenario, allowed = allowed_scores(labels['A'], labels['B'])
+    require(type(m) is int and isinstance(g, str) and m in allowed.get(g, ()),
+            f'D2 {scenario}，仅允许 {allowed}，实际 GSB={g!r}、Margin={m!r}')
     require(pair['scoreRef'] == f'M{m}' and f'M{m}' in refs, f'M{m} 分差引用与实际档位不符')
     require(text(pair['reason']), 'D4 缺少比较依据')
     check_prose(pair['reason'], pair)
@@ -155,5 +155,3 @@ def audit(videos, raw, eligible, refs):
     if pair['dispute'] is not None:
         require(m == 0 and text(pair['dispute']), 'DISPUTE 争议平局需填写争议位置并标相当/0')
         check_prose(pair['dispute'], pair)
-    if m != 0:
-        require(affected['B' if g == 'A好' else 'A'], 'SCOPE 较差侧没有纳入的空间问题，不能凭其他维度选优')

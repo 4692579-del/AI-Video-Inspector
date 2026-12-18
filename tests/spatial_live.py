@@ -67,7 +67,7 @@ def main():
     parser.add_argument('--allow-paid-sol', action='store_true', required=True)
     parser.add_argument('groups', type=int, nargs='+', choices=range(3+len(PAIRS)))
     args = parser.parse_args()
-    cfg = providers.load_raw_config()
+    cfg = providers.load_raw_config(spatial=True)
     key = cfg['activeModel']
     model = cfg['models'][key]
     if (key, model['id'], model['url'], model['yuanPerMillion']) != (

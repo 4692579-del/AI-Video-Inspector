@@ -1,5 +1,5 @@
 import { makeIcon, autoSizeTextarea, ICON_PLUS, ICON_CLOSE, ICON_CHEVRON_DOWN, ICON_SPARKLE, paintGeneration, generationMetrics } from '../composer'
-import SpatialBook from '../../../rules/spatial.json'
+import { spatialBook as SpatialBook, checkComparison } from './policy'
 import { MSG_SCAN_PAGE, type PageSnapshot, type SyncedVideoMeta } from '../protocol'
 import { backendPost, extractFramesApi, fetchFullFrameApi, getSpatialConfig, LocalConnectionError, syncVideoToBackend } from '../transfer'
 import { discover, type Scene } from './discovery'
@@ -152,6 +152,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
   function invalidate(d: Draft, promptChange = false) {
     if (jobs.has(d)) stop(d)
     d.revision++
+    delete d.previousReport
     if (!promptChange) {
       d.report = undefined
       delete d.pendingReport
@@ -313,11 +314,12 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     }
   }
 
-  async function validate(d:Draft, report:Report, changes?:Decisions) {
+  async function validate(d:Draft, report:Report, changes?:Decisions, expected: Report | null = report) {
     const version=ruleVersion
     const revision=d.revision
     if (!version || report.ruleVersion!==version || !report.seal) throw Error('规则未加载或旧协议结果已失效，请重新生成')
     const decisions=changes && structuredClone(changes)
+    checkComparison(decisions ?? report.decisions)
     // Bind the comparison entered in this edit to this exact revision, even if the margin stays the same.
     const reviewedComparison=decisions?.comparison
       ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -326,7 +328,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     const res=await backendPost<Report>(changes?'/spatial/revise':'/spatial/verify',{
       question:d.key, videos:payload(d), ruleVersion:version, report, decisions, reviewedComparison,
     })
-    if (revision!==d.revision || d.report!==report || version!==ruleVersion || !res.seal || res.ruleVersion!==version ||
+    if (revision!==d.revision || (d.report ?? null)!==expected || version!==ruleVersion || !res.seal || res.ruleVersion!==version ||
         (!changes && res.seal!==report.seal)) throw Error('输入、结果或规则已变化，请重新核对')
     verified.add(res)
     return res
@@ -367,10 +369,46 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
         return false
       }
     }
-    if (!changes) return renderReport(d,SpatialBook,secureCopy,()=>{
-      editing.set(d,structuredClone(report.decisions))
-      draw()
-    })
+    if (!changes) {
+      const result = renderReport(d,SpatialBook,secureCopy,()=>{
+        editing.set(d,structuredClone(report.decisions))
+        draw()
+      })
+      const previous = d.previousReport
+      if (previous) {
+        const history = el('section','','pe-box pe-history')
+        const compare = button('对比上次判定',async()=>{
+          compare.disabled=true
+          try {
+            const old=await validate(d,previous,undefined,report)
+            if (d.previousReport!==previous || draft!==d || jobs.has(d)) return
+            history.replaceChildren(el('b','两次判定对比'))
+            for (const [title,entry] of [['上次',old],['本次',report]] as const) {
+              const p=entry.decisions.comparison
+              history.append(el('p',title+' · '+entry.modelLabel+(entry.edited?'（人工修订）':'')+' · '+
+                (p ? p.gsb+' / '+p.margin : '未比较')))
+              for (const v of entry.decisions.videos) {
+                history.append(el('p',v.id+' · '+(v.items.map(i=>i.ruleId+' '+i.observation).join('；') || '无')))
+              }
+              if (p) history.append(el('p',p.reason))
+            }
+            const a=old.fingerprints,b=report.fingerprints
+            if (a && b) {
+              const match=(x:unknown,y:unknown)=>x===y?'相同':'不同'
+              history.append(el('small','观察事实'+match(a.facts,b.facts)+' · 协议'+match(a.protocol,b.protocol)+
+                ' · 请求体'+(a.body && b.body ? match(a.body,b.body) : '不可比')+
+                ' · JPEG '+match(a.images.map(i=>i.jpeg).join(),b.images.map(i=>i.jpeg).join())))
+            } else history.append(el('small','旧版记录缺少完整指纹'))
+          } catch(err) {
+            compare.disabled=false
+            notify('上次判定校验失败 · '+message(err))
+          }
+        })
+        history.append(compare)
+        result.append(history)
+      }
+      return result
+    }
     return editor(d,changes,async()=>{
       const before=JSON.stringify(changes)
       try {
@@ -393,7 +431,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     job.abort.abort()
     void backendPost('/spatial/stop', { requestId: job.requestId }).catch(() => {})
     if (draft === d) {
-      main.querySelector('.pe-pending')?.replaceWith(pendingReport(d))
+      draw()
       notify('已停止本题生成')
       renderFooter()
     }
@@ -414,7 +452,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
         if (!p) throw Error('请检查空间模型配置')
         if (!authorized) throw Error('空间标注外发已关闭，可在设置的「授权与帧」中开启。')
       }
-      d.report=undefined
+      const previous = d.report
       editing.delete(d)
       save(d)
       notify('')
@@ -442,20 +480,14 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
       if(!res.report?.seal || res.report.ruleVersion!==ruleVersion) throw Error('结果缺少校验或规则已变化')
       job.stage = '正在校验判定结果…'
       if (draft === d) renderFooter()
-      d.report=res.report
-      try {
-        const checked=await validate(d,res.report)
-        if(jobs.get(d)!==job) { if(d.report===res.report) d.report=undefined; return }
-        d.report=checked
-      } catch(err) {
-        if(d.report===res.report) d.report=undefined
-        throw err
-      }
+      const checked=await validate(d,res.report,undefined,previous ?? null)
+      if(jobs.get(d)!==job || d.report!==previous || revision!==d.revision) return
+      if (previous && verified.has(previous)) d.previousReport=previous
+      d.report=checked
       delete d.pendingReport
       save(d)
       if (draft === d) {
         notify('')
-        draw()
         footer.scrollIntoView({ block: 'nearest' })
       }
     } catch (err) {
@@ -464,7 +496,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
       window.clearInterval(job.tickTimer)
       if (jobs.get(d) === job) {
         jobs.delete(d)
-        if (draft === d) main.querySelector('.pe-pending')?.replaceWith(pendingReport(d))
+        if (draft === d) draw()
       }
       if (draft === d) renderFooter()
     }
@@ -649,7 +681,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     chevron.append(makeIcon(ICON_CHEVRON_DOWN,'ui-icon ui-icon-xs','1.7'))
     fold.append(chevron,el('span','问题 ' + (index+1),'card-title'),summary)
     head.append(fold)
-    if (d.report && verified.has(d.report)) {
+    if (!jobs.has(d) && d.report && verified.has(d.report)) {
       const items = d.report.decisions.videos.find(x=>x.id===v.id)?.items.filter(i=>sourceCardId(i)===c.id) || []
       if (items.length) {
         const labels = items.map(i=>i.ruleId.startsWith('Q') ? '待确认' : i.ruleId).join(' · ')
@@ -901,7 +933,7 @@ export function installProjects(resume: () => void, copy: (s: string) => Promise
     composer(d,v,tabs)
     updateBaseControls(v)
     main.append(retry)
-    if (d.report && ruleVersion && verified.has(d.report)) main.append(reportView(d,d.report))
+    if (!jobs.has(d) && d.report && ruleVersion && verified.has(d.report)) main.append(reportView(d,d.report))
     else main.append(pendingReport(d,jobs.has(d)))
     main.append(el('small', '参考图、参考视频、IP 及场景布局一致性请在原平台人工判断。播放异常时请走异常流程。'))
     main.scrollTop = scroll

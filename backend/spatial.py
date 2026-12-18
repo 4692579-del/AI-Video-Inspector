@@ -1,4 +1,5 @@
 """PE-RM only. Images are re-opened from the owning generated video's verified PTS index."""
+import base64
 import hashlib
 import hmac
 import json
@@ -8,7 +9,8 @@ import threading
 import time
 
 from spatial_reference import distill_reference
-from spatial_rules import snapshot, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH
+from spatial_policy import load_policy, SHA256 as POLICY_HASH
+from spatial_rules import snapshot, PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH
 from spatial_guard import audit, require, exact, nonempty
 from decode import digest
 from extract import ensure_discrete_frames
@@ -89,7 +91,7 @@ def strategy(req):
     return cfg, key, model
 
 
-def parts_for(cache, videos, cfg, model, ctrl):
+def parts_for(cache, videos, cfg, model, ctrl, images=None):
     # Responses json_object checks input messages separately from instructions.
     parts = [text_part('请按空间一致性规则逐视频、逐卡判定，仅返回符合指定结构的 JSON 对象。')]
     parts.append(text_part({'pairEligible': pair_eligible(videos)}))
@@ -139,8 +141,13 @@ def parts_for(cache, videos, cfg, model, ctrl):
                     ctrl.check()
                     sent.add(n)
                     parts.append(text_part(f"视频{vid} 佐证帧 #{f['frame']}"))
-                    parts.append(image_part(paths[n], max(cfg['imageEdge'], model.get('imageEdge') or 0),
-                                            detail=model.get('imageDetail')))
+                    image = image_part(paths[n], max(cfg['imageEdge'], model.get('imageEdge') or 0),
+                                       detail=model.get('imageDetail'))
+                    if images is not None:
+                        jpeg = base64.b64decode(image['image_url']['url'].split(',', 1)[1], validate=True)
+                        images.append(dict(video=vid, decodedFrame=n, png=digest(paths[n]),
+                                           jpeg=hashlib.sha256(jpeg).hexdigest()))
+                    parts.append(image)
     return parts, aliases
 
 
@@ -225,7 +232,7 @@ def verify(cache, req, revise=False):
     book, _, ph = snapshot()
     report = req.get('report')
     require(isinstance(report, dict) and report.get('ruleVersion') == req.get('ruleVersion') == book['version']
-            and report.get('promptHash') in (ph, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH),
+            and report.get('promptHash') in (ph, PRE_SUPPLEMENT_PROMPT_HASH, SINGLE_ITEM_PROMPT_HASH, MULTI_ITEM_PROMPT_HASH, PRE_LABEL_TIE_PROMPT_HASH),
             '规则或判定版本已过期，请重新生成')
     report = dict(report)
     tag = report.pop('seal', None)
@@ -246,24 +253,52 @@ def verify(cache, req, revise=False):
     return checked_report(cache, req, new, dict(report, edited=True), book, ph)
 
 
+def fingerprint(value):
+    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def fact_hash(videos, images):
+    # Array order matters. Ignore random client IDs and local file/cache identifiers.
+    inputs = [dict(video=v['id'], source=v['source'], up=v['up']['original'],
+                   cards=[dict(description=c['description'], timeRange=c['timeRange'],
+                               frames=[[f['frame'], f['decodedFrame'], f['pts']] for f in c['frames']])
+                          for c in v['cards']]) for v in videos]
+    return fingerprint([inputs, [i['png'] for i in images]])
+
+
 def generate(cache, req, ctrl, transport=send_https):
     ctrl.check()
     videos, count = prepare(req)
     book, prefix, ph = snapshot()
     require(req.get('ruleVersion') == book['version'], '空间规则已更新或未加载，请刷新后重新生成')
+    images = []
+    trace = dict(protocol=fingerprint([book['pdfSha256'], book['sourceSha256'], POLICY_HASH, ph,
+                                       'spatial-guard-v1']), images=images, body=None)
+
+    def traced_send(model, body, timeout, control, ledger):
+        trace.update(body=hashlib.sha256(body).hexdigest(), apiFormat=ledger['apiFormat'],
+                     endpoint=fingerprint(model['url']))
+        ledger['fingerprints'] = trace
+        return transport(model, body, timeout, control, ledger)
+
     aliases = None
     if not count and not pair_eligible(videos):
+        trace['facts'] = fact_hash(videos, images)
         raw = dict(videos=[dict(id=v['id'], items=[]) for v in videos], comparison=None)
         meta = dict(attempts=0, modelLabel='本地检查记录', elapsedSeconds=0, costYuan=0,
                     usage=dict(total_tokens=0, cached_tokens=0))
     else:
         cfg, key, model = strategy(req)
-        parts, aliases = parts_for(cache, videos, cfg, model, ctrl)
+        parts, aliases = parts_for(cache, videos, cfg, model, ctrl, images)
+        trace['facts'] = fact_hash(videos, images)
+        trace['thinking'] = model['thinkingLevel']
         budget(cfg, model, prefix, parts, count)
         meta = call_single_model(cache, cfg, key, prefix, parts, request_id='pe_' + req['requestId'],
-                                 card_count=count, control=ctrl, transport=transport, strict_json=True, spatial=True)
+                                 card_count=count, control=ctrl, transport=traced_send, strict_json=True, spatial=True)
         ctrl.check()
         raw = meta.pop('parsed')
+    meta['fingerprints'] = trace
     return checked_report(cache, req, raw, meta, book, ph, aliases)
 
 
@@ -271,7 +306,7 @@ def dispatch_spatial(cache, action, req):
     if action == '/spatial/reference':
         return distill_reference(req)
     if action in ('/spatial/rules', '/spatial/rules/rebuild'):
-        return snapshot(force=action.endswith('/rebuild'))[0]
+        return dict(snapshot(force=action.endswith('/rebuild'))[0], supplement=load_policy())
     if action in ('/spatial/verify', '/spatial/revise'):
         return verify(cache, req, action.endswith('/revise'))
     rid = req.get('requestId')

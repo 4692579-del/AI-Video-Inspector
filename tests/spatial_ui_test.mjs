@@ -146,6 +146,7 @@ function harness(book) {
         first.observation = 'A 的杯子跳位'
         decisions.videos[0].items.push({...first,id:id+'.2',observation:'右腿穿墙',description:'右腿穿过墙面',
           analysis:'墙体与右腿重叠',reason:'右腿与墙体穿插',ruleId:'S05',refs:['S05'],contrast:'不适用'})
+        Object.assign(decisions.comparison,{gsb:'B好',margin:2,scoreRef:'M2'})
         decisions.comparison.basis.splice(0,1,id+'.1',id+'.2')
       }
       if (req.videos.some(v=>v.cards.length)) await new Promise(r=>resolveAI=r)
@@ -273,6 +274,7 @@ function harness(book) {
       const settingsTab = async name => { click('.settings-tabs [data-tab="'+name+'"]'); await tick() }
       await settingsTab('rules')
       assert(q('#settingsContent').textContent.includes(book.refs.S02.quote) && !q('#settingsContent').textContent.includes('R2V'),'spatial rule book')
+      assert(book.supplement.cases.every(c=>q('#settingsContent').textContent.includes(c.text)),'all supplements visible')
       const switches = () => qa('#settingsContent > :first-child [role=switch]')
       assert(switches().map(s=>s.checked).join() === 'true,false,false','default evidence visibility')
       if (location.hash==='#rules') return
@@ -438,11 +440,11 @@ function harness(book) {
       await tick()
       assert(q('.pe-results') && !q('#peFooter input'),'restored')
       assert(q('#peFooter .run-feedback').textContent.includes('mock · 4.0s · 2,056 tok · ¥0.00177') && !q('#peFooter .is-stopping'),'completed metrics')
-      assert(q('.pe-verdict').textContent==='相当' && !q('[aria-label="Margin"]'),'no unchecked score controls')
+      assert(q('.pe-verdict').textContent==='B好' && !q('[aria-label="Margin"]'),'no unchecked score controls')
       checkOverview('idle','已判定')
       const titles = qa('.pe-overview .detect-card-title')
       assert(titles.map(t=>t.textContent).join()==='空间一致性综合GSB,综合MARGIN,视频A 问题标签,视频B 问题标签' &&
-        titles.every((t,i)=>!i || t.getBoundingClientRect().top>titles[i-1].getBoundingClientRect().top) && q('.pe-margin').textContent==='0' &&
+        titles.every((t,i)=>!i || t.getBoundingClientRect().top>titles[i-1].getBoundingClientRect().top) && q('.pe-margin').textContent==='2' &&
         !qa('.pe-results > section button').some(b=>b.textContent==='复制') &&
         !q('.pe-results > section').textContent.includes(book.version),'four ordered result rows without copy buttons or version')
       const overviewValues = qa('.pe-overview .detect-card-body')
@@ -454,7 +456,7 @@ function harness(book) {
       assert(qa('.pe-entry').length===2 && q('.pe-issue-heading b').textContent==='问题 1','only A results')
       tab(1)
       assert(qa('.pe-entry').length===1 && q('.pe-issue-heading b').textContent==='问题 1' &&
-        q('.pe-verdict').textContent==='相当','B results and shared comparison')
+        q('.pe-verdict').textContent==='B好','B results and shared comparison')
       tab(0)
       const entries=qa('.pe-results > article.pe-box')
       assert(requests.length===beforeSwitch && entries.length===2 && entries[1].getBoundingClientRect().top>entries[0].getBoundingClientRect().bottom &&
@@ -510,12 +512,13 @@ function harness(book) {
       button('人工修订')
       assert(qa('[aria-label="修订分类"]').length===3 && qa('[aria-label="修订分类"]')[1].value==='S05','edit split items separately')
       assert(!q('.pe-verdict') && !q('.pe-results button[title="复制"]'),'withhold old score')
-      type('[aria-label="GSB"]','相当','change')
-      type('[aria-label="Margin"]','0','change')
-      type('[aria-label="重新填写比较依据"]','两侧道具问题程度相近')
+      assert(qa('[aria-label="GSB"] option').map(o=>o.value).join()===',A好,B好','distinct multi labels forbid tie')
+      type('[aria-label="GSB"]','B好','change')
+      type('[aria-label="Margin"]','2','change')
+      type('[aria-label="重新填写比较依据"]','A 另有穿墙问题')
       button('校验并保存修订')
       await tick()
-      assert(q('.pe-verdict')?.textContent==='相当' && q('.pe-results').textContent.includes('两侧道具问题程度相近'),'reviewed pair')
+      assert(q('.pe-verdict')?.textContent==='B好' && q('.pe-results').textContent.includes('A 另有穿墙问题'),'reviewed pair')
       assert(!q('.pe-results .pe-ai-title'),'no AI icon on manual revision')
       button('人工修订')
       const secondLabel=qa('[aria-label="修订分类"]')[1]
@@ -525,7 +528,7 @@ function harness(book) {
         qa('[aria-label="Margin"] option').map(o=>o.value).join()===',0','matching labels enforce tie')
       button('取消修订')
       button('人工修订')
-      assert(qa('[aria-label="GSB"] option').length===4,'different labels allow comparison')
+      assert(qa('[aria-label="GSB"] option').length===3,'different labels allow comparison')
       type('[aria-label="GSB"]','A好','change')
       type('[aria-label="修订分类"]','Q01','change')
       assert(!q('[aria-label="GSB"]').value,'stale comparison reset')
@@ -562,8 +565,21 @@ function harness(book) {
       generate()
       resolveAI()
       await tick()
-      checkOverview('disabled','待判定')
-      assert(!q('#peFooter .is-stopping') && !q('#peFooter .run-feedback'),'stop resets timer')
+      assert(q('.pe-entry').innerText.includes('待确认') && !q('#peFooter .is-stopping'),'stop restores signed revision')
+      rejectVerify=true
+      generate()
+      await tick()
+      resolveAI()
+      await tick()
+      rejectVerify=false
+      assert(q('.pe-entry').innerText.includes('待确认'),'failed verification keeps previous revision')
+      generate()
+      await tick()
+      resolveAI()
+      await tick()
+      button('对比上次判定')
+      await tick()
+      assert(q('.pe-history').textContent.includes('人工修订') && q('.pe-history').textContent.includes('B好 / 2'),'compare verified reports')
       assert(prompts===0,'no authorization prompt on return')
       assert(calls.includes('/spatial/stop') && !calls.includes('/ai/stop') && !q('[aria-label="GSB"]'),'stop')
       generate()
@@ -595,7 +611,7 @@ function harness(book) {
 
 try {
   const html = readFileSync(resolve(dist,'sidepanel.html'),'utf8').replace('<head>',
-    `<head><base href="${href('sidepanel.html')}"><script>(${harness.toString() })(${readFileSync('rules/spatial.json','utf8')})</script><script defer src="content.js"></script>`)
+    `<head><base href="${href('sidepanel.html')}"><script>(${harness.toString() })({...${readFileSync('rules/spatial.json','utf8')},supplement:${readFileSync('rules/spatial_supplement.json','utf8')}})</script><script defer src="content.js"></script>`)
   const path = resolve(dir,'panel.html')
   writeFileSync(path,html)
   // Start a new browser process against the same isolated profile, with no session state.

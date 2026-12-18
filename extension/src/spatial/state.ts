@@ -28,6 +28,8 @@ export interface Pair {
 export interface Decisions {videos: {id: string; items: Item[]}[]; comparison: Pair | null}
 export interface Report {
   ruleVersion: string; promptHash: string; seal: string; edited?: boolean; missingUp: string[]
+  fingerprints?: { facts: string; protocol: string; body: string | null; endpoint?: string
+    apiFormat?: string; thinking?: string; images: {video:string; decodedFrame:number; png:string; jpeg:string}[] }
   decisions: Decisions
   modelLabel: string; elapsedSeconds: number; attempts: number; costYuan: number | null
   usage: { total_tokens: number; cached_tokens: number }
@@ -35,6 +37,7 @@ export interface Report {
 export interface Draft {
   overrides?: OutputFieldOverrides
   key: string; videos: Video[]; selected: string; revision: number
+  previousReport?: Report
   report?: Report; confirmed: boolean
   pendingReport?: { prompts: string[]; report: Report }
 }
